@@ -179,5 +179,15 @@ export interface LinkedInStatus {
   scopes: string | null;
 }
 
+export interface SearchResult {
+  thread_id: number;
+  thread_title: string;
+  thread_mode: ThreadMode;
+  kind: string;
+  ref_id: number;
+  snippet: string;
+}
+
+
 
 

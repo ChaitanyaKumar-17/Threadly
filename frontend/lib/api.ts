@@ -9,6 +9,7 @@ import type {
   OutlineItem,
   PostItem,
   ResumeDecisionInput,
+  SearchResult,
   Thread,
   ThreadCreateInput,
   ThreadStateResponse,
@@ -307,6 +308,24 @@ export const linkedinApi = {
     return apiFetch<LinkedInStatus>("/linkedin/disconnect", {
       method: "POST",
     });
+  },
+};
+
+export const searchApi = {
+  query(q: string, threadId?: number): Promise<SearchResult[]> {
+    const sp = new URLSearchParams({ q });
+    if (threadId !== undefined) sp.set("thread_id", String(threadId));
+    return apiFetch<SearchResult[]>(`/search?${sp.toString()}`);
+  },
+};
+
+export const exportApi = {
+  threadUrl(threadId: number, format: "md" | "json"): string {
+    return `${API_BASE}/threads/${threadId}/export?format=${format}`;
+  },
+
+  allUrl(format: "md" | "json"): string {
+    return `${API_BASE}/export?format=${format}`;
   },
 };
 

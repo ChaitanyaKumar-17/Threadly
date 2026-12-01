@@ -246,4 +246,16 @@ class LinkedInStatusOut(BaseModel):
     scopes: str | None = None
 
 
+class SearchResultOut(BaseModel):
+    """Display-only search result from FTS5."""
+
+    thread_id: int
+    thread_title: str
+    thread_mode: ThreadMode
+    kind: str
+    ref_id: int
+    snippet: str
+
+
+
 

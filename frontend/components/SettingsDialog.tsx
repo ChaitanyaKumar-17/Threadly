@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Settings2, X, XCircle } from "lucide-react";
+import { CheckCircle2, Download, Settings2, X, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { LinkedInConnectCard } from "@/components/LinkedInConnectCard";
-import { settingsApi } from "@/lib/api";
+import { exportApi, settingsApi } from "@/lib/api";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -230,6 +230,26 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                   onChange={(e) => setSeriesMarkerFormat(e.target.value)}
                   className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
                 />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 py-3 text-xs">
+              <span className="font-medium text-[var(--text)]">Export all threads</span>
+              <div className="flex items-center gap-2">
+                <a
+                  href={exportApi.allUrl("md")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 hover:border-[var(--gold-border)] hover:text-[var(--gold)]"
+                >
+                  <Download className="h-3 w-3" />
+                  Markdown
+                </a>
+                <a
+                  href={exportApi.allUrl("json")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 hover:border-[var(--gold-border)] hover:text-[var(--gold)]"
+                >
+                  <Download className="h-3 w-3" />
+                  JSON
+                </a>
               </div>
             </div>
 

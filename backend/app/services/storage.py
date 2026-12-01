@@ -56,7 +56,12 @@ def strip_exif_and_reencode(raw_bytes: bytes, mime_type: str) -> bytes:
             if oriented.mode not in ("RGB", "L"):
                 oriented = oriented.convert("RGB")
             clean = PILImage.new(oriented.mode, oriented.size)
-            clean.putdata(list(oriented.getdata()))
+            pixels = (
+                list(oriented.get_flattened_data())
+                if hasattr(oriented, "get_flattened_data")
+                else list(oriented.getdata())
+            )
+            clean.putdata(pixels)
             clean.save(out, format="JPEG", quality=92)
         elif mime_type == "image/png":
             clean = img.copy()

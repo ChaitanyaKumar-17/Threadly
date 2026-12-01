@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import {
   Archive,
+  Globe,
   Moon,
   Plus,
   Search,
@@ -29,6 +30,7 @@ interface ThreadSidebarProps {
   onSearchChange: (q: string) => void;
   onToggleArchived: () => void;
   onOpenNewThread: () => void;
+  onOpenGlobalSearch: () => void;
   onOpenSettings: () => void;
   onSelectThread: (id: number) => void;
   onRenameThread: (id: number, title: string) => Promise<void>;
@@ -89,6 +91,7 @@ export function ThreadSidebar({
   onSearchChange,
   onToggleArchived,
   onOpenNewThread,
+  onOpenGlobalSearch,
   onOpenSettings,
   onSelectThread,
   onRenameThread,
@@ -145,21 +148,30 @@ export function ThreadSidebar({
           />
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleArchived}
-          className={cn(
-            "flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition",
-            showArchived
-              ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-              : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
-          )}
-        >
-          <span className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleArchived}
+            className={cn(
+              "flex flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition",
+              showArchived
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
+            )}
+          >
             <Archive className="h-3.5 w-3.5" />
-            {showArchived ? "Viewing archived" : "Show archived"}
-          </span>
-        </button>
+            {showArchived ? "Viewing archived" : "Archived"}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenGlobalSearch}
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--gold)]"
+            title="Global search across all threads"
+          >
+            <Globe className="h-3.5 w-3.5" />
+            All
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto px-3 py-1">

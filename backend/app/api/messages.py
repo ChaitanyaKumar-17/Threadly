@@ -16,8 +16,21 @@ from app.db import get_db
 from app.models import Message, Post, Thread, utcnow_iso
 from app.schemas import MessageCreate, MessageOut, ResumeDecision, ThreadStateOut
 from app.services.memory import index_search_item
+from app.services.ratelimit import SlidingWindowRateLimiter
 
 router = APIRouter(prefix="/threads", tags=["messages"])
+_default_rate_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60)
+
+
+def _enforce_rate_limit(request: Request, key_suffix: str) -> None:
+    """Enforce sliding-window rate limit on graph execution endpoints."""
+    limiter = getattr(request.app.state, "rate_limiter", None) or _default_rate_limiter
+    client_ip = request.client.host if request.client else "local"
+    if not limiter.check_and_record(f"{client_ip}:{key_suffix}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded. Please wait a moment before sending more requests.",
+        )
 
 
 def _sse_event(event_type: str, data: dict[str, Any]) -> str:
@@ -197,6 +210,7 @@ async def send_message(
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """Persist user message and stream LangGraph execution via SSE."""
+    _enforce_rate_limit(request, "messages")
     thread = _get_thread_or_404(db, thread_id)
     graph = _get_graph(request)
 
@@ -257,6 +271,7 @@ async def resume_thread(
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """Resume a paused human_review interrupt with the human's decision via SSE."""
+    _enforce_rate_limit(request, "resume")
     thread = _get_thread_or_404(db, thread_id)
     graph = _get_graph(request)
 

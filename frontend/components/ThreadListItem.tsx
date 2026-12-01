@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
+  Download,
   GitFork,
   MoreHorizontal,
   Pencil,
@@ -12,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { exportApi } from "@/lib/api";
 import type { Thread } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -180,6 +182,22 @@ export function ThreadListItem({
                 <GitFork className="h-3.5 w-3.5" />
                 Fork thread
               </button>
+              <a
+                href={exportApi.threadUrl(thread.id, "md")}
+                onClick={() => setMenuOpen(false)}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--text)] hover:bg-[var(--surface-hover)]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export MD
+              </a>
+              <a
+                href={exportApi.threadUrl(thread.id, "json")}
+                onClick={() => setMenuOpen(false)}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--text)] hover:bg-[var(--surface-hover)]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export JSON
+              </a>
               <button
                 type="button"
                 onClick={() => {

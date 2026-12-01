@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CalendarDays,
+  Download,
   Eye,
   Loader2,
   Menu,
@@ -26,13 +27,22 @@ import { OutlineEditor } from "@/components/OutlineEditor";
 import { PostsTimeline } from "@/components/PostsTimeline";
 import { QuickActionChips } from "@/components/QuickActionChips";
 import { ReviewDrawer } from "@/components/ReviewDrawer";
+import { SearchPage } from "@/components/SearchPage";
 import { SeriesBar, parseSeriesOutline } from "@/components/SeriesBar";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { ThreadSettingsDialog } from "@/components/ThreadSettingsDialog";
 import { ThreadSidebar } from "@/components/ThreadSidebar";
 import { WorkflowStepper } from "@/components/WorkflowStepper";
 import { useTheme } from "@/components/providers";
-import { imagesApi, linkedinApi, messagesApi, postsApi, settingsApi, threadsApi } from "@/lib/api";
+import {
+  exportApi,
+  imagesApi,
+  linkedinApi,
+  messagesApi,
+  postsApi,
+  settingsApi,
+  threadsApi,
+} from "@/lib/api";
 import type {
   ConvertToSeriesInput,
   OutlineItem,
@@ -72,6 +82,7 @@ export function ThreadWorkspace() {
   const [threadSettingsOpen, setThreadSettingsOpen] = useState(false);
   const [outlineEditorOpen, setOutlineEditorOpen] = useState(false);
   const [convertSeriesOpen, setConvertSeriesOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"chat" | "posts">("chat");
 
   const { data: threads = [], isLoading: threadsLoading } = useQuery({
@@ -456,6 +467,7 @@ export function ThreadWorkspace() {
         onSearchChange={setSearchQuery}
         onToggleArchived={() => setShowArchived((prev) => !prev)}
         onOpenNewThread={() => setNewDialogOpen(true)}
+        onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onSelectThread={(id) => setSelectedThreadId(id)}
         onRenameThread={handleRename}
@@ -575,6 +587,16 @@ export function ThreadWorkspace() {
                 <SlidersHorizontal className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Memory</span>
               </button>
+            )}
+            {activeThread && (
+              <a
+                href={exportApi.threadUrl(activeThread.id, "md")}
+                title="Export thread as Markdown"
+                className="hidden items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 font-medium text-[var(--text-muted)] transition hover:border-[var(--gold-border)] hover:text-[var(--gold)] lg:inline-flex"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export</span>
+              </a>
             )}
             {pendingInterrupt && (
               <button
@@ -824,6 +846,15 @@ export function ThreadWorkspace() {
       />
 
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
+      <SearchPage
+        open={globalSearchOpen}
+        onClose={() => setGlobalSearchOpen(false)}
+        onSelectThread={(threadId) => {
+          setShowArchived(false);
+          setSelectedThreadId(threadId);
+        }}
+      />
 
       <ThreadSettingsDialog
         open={threadSettingsOpen}
