@@ -234,3 +234,16 @@ class ConvertToSeriesRequest(BaseModel):
     tone: str | None = None
 
 
+class LinkedInStatusOut(BaseModel):
+    """Sanitized LinkedIn OAuth connection status (never includes tokens)."""
+
+    connected: bool
+    name: str | None = None
+    person_urn: str | None = None
+    expires_at: str | None = None
+    days_until_expiry: int | None = None
+    expiring_soon: bool = False
+    scopes: str | None = None
+
+
+

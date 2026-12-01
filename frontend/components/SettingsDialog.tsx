@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Settings2, X, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
+import { LinkedInConnectCard } from "@/components/LinkedInConnectCard";
 import { settingsApi } from "@/lib/api";
 
 interface SettingsDialogProps {
@@ -138,6 +139,8 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                 </span>
               </div>
             </div>
+
+            <LinkedInConnectCard />
 
             <label className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 py-3">
               <div>

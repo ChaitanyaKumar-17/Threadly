@@ -32,7 +32,7 @@ import { ThreadSettingsDialog } from "@/components/ThreadSettingsDialog";
 import { ThreadSidebar } from "@/components/ThreadSidebar";
 import { WorkflowStepper } from "@/components/WorkflowStepper";
 import { useTheme } from "@/components/providers";
-import { imagesApi, messagesApi, postsApi, settingsApi, threadsApi } from "@/lib/api";
+import { imagesApi, linkedinApi, messagesApi, postsApi, settingsApi, threadsApi } from "@/lib/api";
 import type {
   ConvertToSeriesInput,
   OutlineItem,
@@ -83,6 +83,24 @@ export function ThreadWorkspace() {
     queryKey: ["settings"],
     queryFn: () => settingsApi.get(),
   });
+
+  const { data: linkedinStatus } = useQuery({
+    queryKey: ["linkedin-status"],
+    queryFn: () => linkedinApi.status(),
+  });
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("linkedin") === "connected") {
+      toast.success("LinkedIn account connected");
+      void queryClient.invalidateQueries({ queryKey: ["linkedin-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (params.get("linkedin_error")) {
+      toast.error(`LinkedIn connection failed: ${params.get("linkedin_error")}`);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, [queryClient]);
 
   const activeThread =
     threads.find((t) => t.id === selectedThreadId) ?? threads[0] ?? null;
@@ -432,6 +450,7 @@ export function ThreadWorkspace() {
         showArchived={showArchived}
         isLoading={threadsLoading}
         settings={settings}
+        linkedinStatus={linkedinStatus}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         onSearchChange={setSearchQuery}

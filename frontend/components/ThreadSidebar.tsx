@@ -13,7 +13,7 @@ import {
 
 import { ThreadListItem } from "@/components/ThreadListItem";
 import { useTheme } from "@/components/providers";
-import type { AppSettings, Thread } from "@/lib/types";
+import type { AppSettings, LinkedInStatus, Thread } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface ThreadSidebarProps {
@@ -23,6 +23,7 @@ interface ThreadSidebarProps {
   showArchived: boolean;
   isLoading: boolean;
   settings?: AppSettings;
+  linkedinStatus?: LinkedInStatus;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSearchChange: (q: string) => void;
@@ -82,6 +83,7 @@ export function ThreadSidebar({
   showArchived,
   isLoading,
   settings,
+  linkedinStatus,
   mobileOpen,
   onCloseMobile,
   onSearchChange,
@@ -206,24 +208,34 @@ export function ThreadSidebar({
       </div>
 
       <div className="border-t border-[var(--border)] p-3">
-        <div className="mb-2 flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs">
-          <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="mb-2 flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left text-xs transition hover:border-[var(--gold-border)]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
             <span
               className={cn(
-                "h-2 w-2 rounded-full",
-                settings?.linkedin_configured ? "bg-[var(--success)]" : "bg-[var(--danger)]"
+                "h-2 w-2 shrink-0 rounded-full",
+                linkedinStatus?.connected
+                  ? linkedinStatus.expiring_soon
+                    ? "bg-[var(--gold)]"
+                    : "bg-[var(--success)]"
+                  : "bg-[var(--danger)]"
               )}
             />
-            <span className="font-medium">
-              {settings?.linkedin_configured ? "LinkedIn connected" : "LinkedIn disconnected"}
+            <span className="truncate font-medium">
+              {linkedinStatus?.connected
+                ? linkedinStatus.name || "LinkedIn connected"
+                : "LinkedIn disconnected"}
             </span>
           </div>
           {settings?.dry_run !== false && (
-            <span className="rounded border border-[var(--gold-border)] bg-[var(--gold-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--gold)]">
+            <span className="shrink-0 rounded border border-[var(--gold-border)] bg-[var(--gold-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--gold)]">
               DRY RUN
             </span>
           )}
-        </div>
+        </button>
 
         <div className="flex items-center gap-2">
           <button

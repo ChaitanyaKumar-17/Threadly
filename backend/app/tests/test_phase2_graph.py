@@ -79,12 +79,13 @@ def test_route_decision_mapping() -> None:
     assert route_decision({"human_decision": {"action": "reject"}}) == "__end__"
 
 
-def test_publish_refuses_without_explicit_approval_and_confirmation() -> None:
+@pytest.mark.anyio
+async def test_publish_refuses_without_explicit_approval_and_confirmation() -> None:
     """Publish node enforces both action=='approve' and confirm_publish is True."""
     with pytest.raises(PermissionError):
-        publish({"thread_id": 1, "human_decision": {"action": "save_only", "confirm_publish": True}}, {})
+        await publish({"thread_id": 1, "human_decision": {"action": "save_only", "confirm_publish": True}}, {})
     with pytest.raises(PermissionError):
-        publish({"thread_id": 1, "human_decision": {"action": "approve", "confirm_publish": False}}, {})
+        await publish({"thread_id": 1, "human_decision": {"action": "approve", "confirm_publish": False}}, {})
 
 
 def test_thread_fts_isolation(tmp_path: Path) -> None:

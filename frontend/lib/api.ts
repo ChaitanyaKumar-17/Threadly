@@ -5,6 +5,7 @@ import type {
   ConvertToSeriesInput,
   DraftItem,
   ImageItem,
+  LinkedInStatus,
   OutlineItem,
   PostItem,
   ResumeDecisionInput,
@@ -289,6 +290,22 @@ export const imagesApi = {
   remove(imageId: number): Promise<void> {
     return apiFetch<void>(`/images/${imageId}`, {
       method: "DELETE",
+    });
+  },
+};
+
+export const linkedinApi = {
+  status(): Promise<LinkedInStatus> {
+    return apiFetch<LinkedInStatus>("/linkedin/status");
+  },
+
+  loginUrl(): string {
+    return `${API_BASE}/linkedin/login`;
+  },
+
+  disconnect(): Promise<LinkedInStatus> {
+    return apiFetch<LinkedInStatus>("/linkedin/disconnect", {
+      method: "POST",
     });
   },
 };

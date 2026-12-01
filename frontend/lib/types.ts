@@ -169,4 +169,15 @@ export interface ConvertToSeriesInput {
   tone?: string;
 }
 
+export interface LinkedInStatus {
+  connected: boolean;
+  name: string | null;
+  person_urn: string | null;
+  expires_at: string | null;
+  days_until_expiry: number | null;
+  expiring_soon: boolean;
+  scopes: string | null;
+}
+
+
 
