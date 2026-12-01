@@ -12,7 +12,6 @@ import {
   Paperclip,
   Pencil,
   Send,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -611,10 +610,6 @@ export function ThreadWorkspace() {
                 <span>Review pending draft</span>
               </button>
             )}
-            <span className="hidden items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 lg:inline-flex">
-              <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
-              Isolated thread memory
-            </span>
             <button
               type="button"
               onClick={toggleTheme}

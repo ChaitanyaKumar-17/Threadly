@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Archive,
+  Command,
   Globe,
   Moon,
   Plus,
@@ -101,6 +102,12 @@ export function ThreadSidebar({
   onRequestDelete,
 }: ThreadSidebarProps) {
   const { theme, toggleTheme } = useTheme();
+  const [isMac, setIsMac] = useState(false);
+
+  useEffect(() => {
+    setIsMac(/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent));
+  }, []);
+
   const groups = useMemo(() => groupThreads(threads), [threads]);
 
   const sidebarBody = (
@@ -129,11 +136,18 @@ export function ThreadSidebar({
           className="flex w-full items-center justify-between rounded-xl border border-[var(--gold-border)] bg-[var(--accent)] px-3.5 py-2.5 text-sm font-medium text-[var(--accent-foreground)] shadow-sm transition hover:bg-[var(--accent-hover)]"
         >
           <span className="flex items-center gap-2">
-            <Plus className="h-4 w-4 text-[var(--gold)]" />
+            <Plus className="h-4 w-4 text-[#f5d77f]" />
             New thread
           </span>
-          <kbd className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] font-normal text-[var(--gold)]">
-            ⌘K
+          <kbd className="inline-flex items-center gap-0.5 rounded-md border border-[#d4af37]/35 bg-black/30 px-1.5 py-1 font-sans text-[10px] font-medium leading-none text-[#f5d77f]">
+            {isMac ? (
+              <>
+                <Command className="h-2.5 w-2.5" />
+                <span>K</span>
+              </>
+            ) : (
+              <span>Ctrl+K</span>
+            )}
           </kbd>
         </button>
 
