@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Globe, MessageSquare, Repeat2, Send, ThumbsUp } from "lucide-react";
+import { Globe, Loader2, MessageSquare, Repeat2, Send, ThumbsUp } from "lucide-react";
 
 import { imagesApi } from "@/lib/api";
 import type { ImageItem } from "@/lib/types";
@@ -11,6 +11,8 @@ interface LinkedInPreviewProps {
   text: string;
   images?: ImageItem[];
   authorName?: string;
+  isLoading?: boolean;
+  loadingLabel?: string;
 }
 
 const FOLD_CHAR_LIMIT = 210;
@@ -19,6 +21,8 @@ export function LinkedInPreview({
   text,
   images = [],
   authorName = "Your LinkedIn Profile",
+  isLoading = false,
+  loadingLabel = "Updating post...",
 }: LinkedInPreviewProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -40,7 +44,8 @@ export function LinkedInPreview({
   const extraCount = Math.max(0, images.length - 4);
 
   return (
-    <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-4">
+    <div className="relative rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-4">
+      <div className={cn("transition", isLoading && "pointer-events-none select-none opacity-45")}>
       <div className="mb-3 flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--gold-border)] bg-[var(--accent-soft)] text-xs font-bold text-[var(--gold)]">
           {initials}
@@ -127,6 +132,16 @@ export function LinkedInPreview({
           <Send className="h-3.5 w-3.5" /> Send
         </span>
       </div>
+      </div>
+
+      {isLoading && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-2xl bg-[var(--bg)]/45">
+          <Loader2 className="h-7 w-7 animate-spin text-[var(--gold)]" />
+          <span className="rounded-full border border-[var(--gold-border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--gold)] shadow-sm">
+            {loadingLabel}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

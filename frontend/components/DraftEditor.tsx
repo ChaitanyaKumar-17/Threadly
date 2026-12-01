@@ -1,6 +1,6 @@
 "use client";
 
-import { Save } from "lucide-react";
+import { Loader2, Save } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -8,8 +8,11 @@ interface DraftEditorProps {
   text: string;
   isDirty: boolean;
   isSaving: boolean;
+  isLoading?: boolean;
+  loadingLabel?: string;
   readOnly?: boolean;
   onChange: (value: string) => void;
+  onSelectionChange?: (selectedText: string) => void;
   onSaveEdit: () => void;
 }
 
@@ -17,8 +20,11 @@ export function DraftEditor({
   text,
   isDirty,
   isSaving,
+  isLoading = false,
+  loadingLabel = "Updating draft...",
   readOnly = false,
   onChange,
+  onSelectionChange,
   onSaveEdit,
 }: DraftEditorProps) {
   const count = text.length;
@@ -28,6 +34,14 @@ export function DraftEditor({
       : count >= 2700
         ? "text-[var(--gold)] font-semibold"
         : "text-[var(--text-muted)]";
+
+  const handleSelect = (el: HTMLTextAreaElement) => {
+    if (!onSelectionChange) return;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    const selected = end > start ? el.value.slice(start, end).trim() : "";
+    onSelectionChange(selected);
+  };
 
   return (
     <div className="space-y-2">
@@ -42,7 +56,7 @@ export function DraftEditor({
           {!readOnly && (
             <button
               type="button"
-              disabled={!isDirty || isSaving}
+              disabled={!isDirty || isSaving || isLoading}
               onClick={onSaveEdit}
               title="Save edit (Ctrl/Cmd+S)"
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-medium text-[var(--text)] transition hover:border-[var(--gold-border)] hover:text-[var(--gold)] disabled:opacity-40"
@@ -54,14 +68,31 @@ export function DraftEditor({
         </div>
       </div>
 
-      <textarea
-        rows={11}
-        readOnly={readOnly}
-        value={text}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="Draft text..."
-        className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3.5 text-sm leading-relaxed text-[var(--text)] outline-none focus:border-[var(--accent)]"
-      />
+      <div className="relative">
+        <textarea
+          rows={11}
+          readOnly={readOnly || isLoading}
+          value={text}
+          onChange={(e) => onChange(e.target.value)}
+          onSelect={(e) => handleSelect(e.currentTarget)}
+          onMouseUp={(e) => handleSelect(e.currentTarget)}
+          onKeyUp={(e) => handleSelect(e.currentTarget)}
+          placeholder="Draft text..."
+          className={cn(
+            "w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3.5 text-sm leading-relaxed text-[var(--text)] outline-none transition focus:border-[var(--accent)]",
+            isLoading && "pointer-events-none select-none opacity-45"
+          )}
+        />
+
+        {isLoading && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-xl bg-[var(--bg)]/45">
+            <Loader2 className="h-7 w-7 animate-spin text-[var(--gold)]" />
+            <span className="rounded-full border border-[var(--gold-border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--gold)] shadow-sm">
+              {loadingLabel}
+            </span>
+          </div>
+        )}
+      </div>
 
       {count > 3000 && (
         <p className="text-xs text-[var(--danger)]">

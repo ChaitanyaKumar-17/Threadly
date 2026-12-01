@@ -49,70 +49,87 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
     revision_parts: list[str] = []
     previous_draft = state.get("draft", "")
     human_decision = state.get("human_decision") or {}
+    human_action = str(human_decision.get("action") or "")
     human_feedback = str(human_decision.get("feedback") or "").strip()
+    selected_text = str(human_decision.get("selected_text") or "").strip()
     critique = state.get("critique") or {}
     critique_issues = critique.get("issues") or []
 
-    if previous_draft and (
-        intent.get("type") == "revise_post"
-        or human_decision.get("action") == "regenerate"
-        or (not critique.get("passed", True) and critique_issues)
-    ):
-        revision_parts.append(f"Previous draft:\n{previous_draft}")
-    if human_feedback:
-        revision_parts.append(f"Human feedback to apply:\n{human_feedback}")
-    if critique_issues and not critique.get("passed", True):
-        revision_parts.append(
-            "Critique issues to fix:\n" + "\n".join(f"- {issue}" for issue in critique_issues)
+    if human_action == "update" and previous_draft:
+        prompt = render_prompt(
+            "update_post",
+            current_draft=previous_draft,
+            selected_text=selected_text or "(none — apply update only to the relevant part)",
+            feedback=human_feedback or "Refine the requested part.",
+            research_notes=state.get("research_notes") or "(none)",
+        )
+        lc_messages: list[Any] = [
+            SystemMessage(content=prompt),
+            HumanMessage(
+                content="Apply ONLY the requested partial update and return the complete plain-text post."
+            ),
+        ]
+    else:
+        if previous_draft and (
+            intent.get("type") == "revise_post"
+            or human_action == "regenerate"
+            or (not critique.get("passed", True) and critique_issues)
+        ):
+            revision_parts.append(f"Previous draft:\n{previous_draft}")
+        if human_feedback:
+            revision_parts.append(f"Human feedback to apply:\n{human_feedback}")
+        if critique_issues and not critique.get("passed", True):
+            revision_parts.append(
+                "Critique issues to fix:\n" + "\n".join(f"- {issue}" for issue in critique_issues)
+            )
+
+        day_number = state.get("day_number")
+        series_total = profile.get("series_total_days") or 100
+        series_marker = (
+            str(profile.get("series_marker_format") or "Day {day}/{total}").format(
+                day=day_number or 1,
+                total=series_total,
+            )
+            if mode == "series"
+            else "NONE (do not include any Day N/M marker)"
+        )
+        series_context = (
+            f"Niche={profile.get('series_niche') or 'General'}, "
+            f"Audience={profile.get('series_audience') or 'Professionals'}, "
+            f"Day={day_number or 1}/{series_total}"
+            if mode == "series"
+            else "Quick-post thread (no series)"
         )
 
-    day_number = state.get("day_number")
-    series_total = profile.get("series_total_days") or 100
-    series_marker = (
-        str(profile.get("series_marker_format") or "Day {day}/{total}").format(
-            day=day_number or 1,
-            total=series_total,
+        prompt = render_prompt(
+            "draft_post",
+            mode=mode,
+            tone=profile.get("tone", ""),
+            style_guide=profile.get("style_guide", ""),
+            default_hashtags=profile.get("default_hashtags", ""),
+            emoji_policy=profile.get("emoji_policy", "none"),
+            series_context=series_context,
+            conversation_summary=state.get("conversation_summary") or "(none)",
+            posts_summary=state.get("posts_summary") or "(none)",
+            recent_posts=_format_posts_memory(state.get("recent_posts", [])),
+            related_posts=_format_posts_memory(state.get("related_posts", [])),
+            research_notes=state.get("research_notes") or "(no external research used)",
+            topic=topic,
+            instructions=instructions or "Write a clear, insightful LinkedIn post.",
+            revision_context="\n\n".join(revision_parts),
+            series_marker=series_marker,
         )
-        if mode == "series"
-        else "NONE (do not include any Day N/M marker)"
-    )
-    series_context = (
-        f"Niche={profile.get('series_niche') or 'General'}, "
-        f"Audience={profile.get('series_audience') or 'Professionals'}, "
-        f"Day={day_number or 1}/{series_total}"
-        if mode == "series"
-        else "Quick-post thread (no series)"
-    )
 
-    prompt = render_prompt(
-        "draft_post",
-        mode=mode,
-        tone=profile.get("tone", ""),
-        style_guide=profile.get("style_guide", ""),
-        default_hashtags=profile.get("default_hashtags", ""),
-        emoji_policy=profile.get("emoji_policy", "none"),
-        series_context=series_context,
-        conversation_summary=state.get("conversation_summary") or "(none)",
-        posts_summary=state.get("posts_summary") or "(none)",
-        recent_posts=_format_posts_memory(state.get("recent_posts", [])),
-        related_posts=_format_posts_memory(state.get("related_posts", [])),
-        research_notes=state.get("research_notes") or "(no external research used)",
-        topic=topic,
-        instructions=instructions or "Write a clear, insightful LinkedIn post.",
-        revision_context="\n\n".join(revision_parts),
-        series_marker=series_marker,
-    )
+        with node_db_session(config) as db:
+            history = load_recent_thread_messages(db, thread_id, limit=20)
 
-    with node_db_session(config) as db:
-        history = load_recent_thread_messages(db, thread_id, limit=20)
-
-    lc_messages: list[Any] = [SystemMessage(content=prompt)]
-    for item in history:
-        if item["role"] == "user":
-            lc_messages.append(HumanMessage(content=item["content"]))
-        elif item["role"] == "assistant":
-            lc_messages.append(AIMessage(content=item["content"]))
-    lc_messages.append(HumanMessage(content=f"Write the LinkedIn post about: {topic}"))
+        lc_messages = [SystemMessage(content=prompt)]
+        for item in history:
+            if item["role"] == "user":
+                lc_messages.append(HumanMessage(content=item["content"]))
+            elif item["role"] == "assistant":
+                lc_messages.append(AIMessage(content=item["content"]))
+        lc_messages.append(HumanMessage(content=f"Write the LinkedIn post about: {topic}"))
 
     raw_draft = await invoke_llm(
         "writing",
@@ -126,7 +143,7 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
         now = utcnow_iso()
         post_id = state.get("current_post_id")
         is_new_post_intent = intent.get("type") in ("new_post", "next_day") and not (
-            human_decision.get("action") == "regenerate" or critique_issues
+            human_action in ("regenerate", "update") or critique_issues
         )
 
         post: Post | None = None

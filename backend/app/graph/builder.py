@@ -64,7 +64,7 @@ def route_decision(state: ThreadState) -> str:
         return "publish"
     if action == "save_only":
         return "save_memory"
-    if action == "regenerate":
+    if action in ("regenerate", "update"):
         return "draft"
     if action == "re_research":
         return "research"

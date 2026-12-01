@@ -166,3 +166,85 @@ def test_phase3_hitl_regenerate_human_edit_and_save_only(
             assert len(final_state["current_post"]["drafts"]) == 4
 
     get_settings.cache_clear()
+
+
+def test_phase3_partial_update_preserves_rest_of_post(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resume action='update' uses surgical prompt with selected_text and updates same post."""
+    captured_update_prompts: list[str] = []
+
+    async def fake_invoke_llm(_role: str, messages: list[Any], **_kwargs: Any) -> str:
+        prompt_text = str(messages[0].content)
+        lower = prompt_text.lower()
+
+        if "intent classifier" in lower:
+            return json.dumps(
+                {
+                    "type": "new_post",
+                    "topic": "Queues",
+                    "instructions": "",
+                    "needs_research": False,
+                    "target_post_id": None,
+                }
+            )
+        if "review this linkedin post draft" in lower:
+            return json.dumps({"passed": True, "issues": []})
+        if "surgical, partial update" in lower:
+            captured_update_prompts.append(prompt_text)
+            return (
+                "Sharper hook: dead-letter queues save production outages.\n\n"
+                "Body paragraph stays identical word-for-word so engineers can rely on bounded retries and visibility.\n\n"
+                "#Queues #Reliability #Backend"
+            )
+        if "write a high-craft linkedin post" in lower:
+            return (
+                "Original hook about message queues.\n\n"
+                "Body paragraph stays identical word-for-word so engineers can rely on bounded retries and visibility.\n\n"
+                "#Queues #Reliability #Backend"
+            )
+        return "Queues"
+
+    for mod in (
+        "app.graph.nodes.route_intent.invoke_llm",
+        "app.graph.nodes.draft.invoke_llm",
+        "app.graph.nodes.critique.invoke_llm",
+        "app.graph.nodes.summarize_if_needed.invoke_llm",
+    ):
+        monkeypatch.setattr(mod, fake_invoke_llm)
+
+    app_db = tmp_path / "update.db"
+    checkpoint_db = tmp_path / "checkpoints.db"
+
+    with _make_test_client(app_db, checkpoint_db) as client:
+        thread = client.post("/api/threads", json={"mode": "chat", "title": "Update Test"}).json()
+        tid = thread["id"]
+
+        client.post(f"/api/threads/{tid}/messages", json={"content": "Write a post about queues"})
+        st1 = client.get(f"/api/threads/{tid}/state").json()
+        post_id = st1["current_post"]["id"]
+        assert st1["interrupt_payload"]["draft_version"] == 1
+
+        res_upd = client.post(
+            f"/api/threads/{tid}/resume",
+            json={
+                "action": "update",
+                "feedback": "Make the hook punchier",
+                "selected_text": "Original hook about message queues.",
+                "text": st1["interrupt_payload"]["draft"],
+            },
+        )
+        assert res_upd.status_code == 200
+        assert len(captured_update_prompts) == 1
+        assert "Original hook about message queues." in captured_update_prompts[0]
+        assert "Make the hook punchier" in captured_update_prompts[0]
+
+        st2 = client.get(f"/api/threads/{tid}/state").json()
+        assert st2["has_pending_interrupt"] is True
+        assert st2["current_post"]["id"] == post_id
+        assert st2["interrupt_payload"]["draft_version"] == 2
+        assert (
+            "Body paragraph stays identical word-for-word so engineers can rely on bounded retries and visibility."
+            in st2["interrupt_payload"]["draft"]
+        )
+        assert "Sharper hook" in st2["interrupt_payload"]["draft"]

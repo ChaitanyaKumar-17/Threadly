@@ -4,9 +4,11 @@ import { useEffect, useState } from "react";
 import {
   Check,
   ExternalLink,
+  Loader2,
   RefreshCw,
   Search,
   Send,
+  Wand2,
   X,
   XCircle,
 } from "lucide-react";
@@ -43,7 +45,7 @@ interface ReviewDrawerProps {
   onResume: (decision: ResumeDecisionInput) => Promise<void>;
 }
 
-type DrawerTab = "review" | "images" | "sources" | "history";
+type DrawerTab = "editor" | "images" | "sources" | "history" | "preview";
 
 export function ReviewDrawer({
   open,
@@ -60,10 +62,13 @@ export function ReviewDrawer({
   onDeleteImage,
   onResume,
 }: ReviewDrawerProps) {
-  const [tab, setTab] = useState<DrawerTab>("review");
+  const [tab, setTab] = useState<DrawerTab>("editor");
   const [editorText, setEditorText] = useState("");
   const [savedBaseline, setSavedBaseline] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [selectedText, setSelectedText] = useState("");
+  const [loadingLabel, setLoadingLabel] = useState("Updating draft...");
+  const [isSavingInline, setIsSavingInline] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const latestDraftText =
@@ -80,6 +85,7 @@ export function ReviewDrawer({
   useEffect(() => {
     setEditorText(latestDraftText);
     setSavedBaseline(latestDraftText);
+    setSelectedText("");
   }, [latestDraftText, activePostId, open]);
 
   useEffect(() => {
@@ -112,20 +118,25 @@ export function ReviewDrawer({
 
   const handleSave = async () => {
     if (!activePostId || !isDirty) return;
-    await onSaveEdit(activePostId, editorText);
-    setSavedBaseline(editorText);
+    setIsSavingInline(true);
+    try {
+      await onSaveEdit(activePostId, editorText);
+      setSavedBaseline(editorText);
+    } finally {
+      setIsSavingInline(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
       <div className="fixed inset-0" onClick={onClose} />
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="Draft review drawer"
-        className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+        aria-label="Draft review modal"
+        className="relative z-10 flex h-[85vh] max-h-[820px] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--gold-border)] bg-[var(--surface)] shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-5 py-4">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold">
               Review Draft · v{versionNumber}
@@ -147,13 +158,14 @@ export function ReviewDrawer({
           </button>
         </div>
 
-        <div className="flex border-b border-[var(--border)] px-5">
+        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--border)] px-5">
           {(
             [
-              { id: "review", label: "Editor & Preview" },
+              { id: "editor", label: "Editor" },
               { id: "images", label: `Images (${images.length})` },
               { id: "sources", label: `Sources (${sources.length})` },
               { id: "history", label: `History (${drafts.length})` },
+              { id: "preview", label: "Preview" },
             ] as const
           ).map((item) => (
             <button
@@ -161,7 +173,7 @@ export function ReviewDrawer({
               type="button"
               onClick={() => setTab(item.id)}
               className={cn(
-                "border-b-2 px-3 py-2.5 text-xs font-medium transition",
+                "shrink-0 border-b-2 px-3 py-3 text-xs font-medium transition focus:outline-none focus-visible:text-[var(--gold)]",
                 tab === item.id
                   ? "border-[var(--gold)] text-[var(--gold)]"
                   : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -173,23 +185,20 @@ export function ReviewDrawer({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
-          {tab === "review" && (
+          {tab === "editor" && (
             <>
               <CritiquePanel critique={pendingInterrupt?.critique} />
               <DraftEditor
                 text={editorText}
                 isDirty={isDirty}
-                isSaving={isBusy}
+                isSaving={isSavingInline}
+                isLoading={isBusy}
+                loadingLabel={loadingLabel}
                 readOnly={!activePostId}
                 onChange={setEditorText}
+                onSelectionChange={setSelectedText}
                 onSaveEdit={() => void handleSave()}
               />
-              <div className="space-y-2">
-                <div className="text-xs font-medium text-[var(--text-muted)]">
-                  LinkedIn feed preview
-                </div>
-                <LinkedInPreview text={editorText} images={images} />
-              </div>
 
               {post?.linkedin_url && (
                 <a
@@ -234,28 +243,97 @@ export function ReviewDrawer({
               currentEditorText={editorText}
               onRestore={(restoredText) => {
                 setEditorText(restoredText);
-                setTab("review");
+                setTab("editor");
               }}
             />
+          )}
+
+          {tab === "preview" && (
+            <div className="space-y-3">
+              <div className="text-xs font-medium text-[var(--text-muted)]">
+                LinkedIn feed preview
+              </div>
+              <LinkedInPreview
+                text={editorText}
+                images={images}
+                isLoading={isBusy}
+                loadingLabel={loadingLabel}
+              />
+
+              {post?.linkedin_url && (
+                <a
+                  href={post.linkedin_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  View post URL ({post.linkedin_urn})
+                </a>
+              )}
+            </div>
           )}
         </div>
 
         {isPending && (
-          <div className="space-y-3 border-t border-[var(--border)] bg-[var(--bg)] p-4">
-            <div className="flex gap-2">
+          <div className="shrink-0 space-y-3 border-t border-[var(--border)] bg-[var(--bg)] p-4">
+            {selectedText && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gold-border)] bg-[var(--gold-soft)] px-2.5 py-1 text-[11px] text-[var(--gold)]">
+                <span className="truncate">
+                  Selected excerpt ({selectedText.length} chars) will be targeted by Update
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedText("")}
+                  className="shrink-0 font-semibold hover:underline"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
               <input
                 type="text"
+                disabled={isBusy}
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
-                placeholder="Feedback to regenerate (e.g. make it shorter, add a code example)..."
-                className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                placeholder="Instruction (Update edits part; Regenerate rewrites whole)..."
+                className="min-w-[180px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs outline-none focus:border-[var(--accent)] disabled:opacity-60"
               />
               <button
                 type="button"
                 disabled={isBusy || !feedback.trim()}
+                title="Change only the requested part of the post"
+                onClick={async () => {
+                  const fb = feedback.trim();
+                  const excerpt = selectedText;
+                  setFeedback("");
+                  setLoadingLabel("Updating selected part...");
+                  await onResume({
+                    action: "update",
+                    feedback: fb,
+                    text: editorText,
+                    selected_text: excerpt || undefined,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--gold-border)] bg-[var(--gold-soft)] px-3 py-2 text-xs font-medium text-[var(--gold)] transition hover:opacity-90 disabled:opacity-40"
+              >
+                {isBusy && loadingLabel.startsWith("Updating") ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5" />
+                )}
+                Update
+              </button>
+              <button
+                type="button"
+                disabled={isBusy || !feedback.trim()}
+                title="Regenerate the entire post using your feedback"
                 onClick={async () => {
                   const fb = feedback.trim();
                   setFeedback("");
+                  setLoadingLabel("Regenerating draft...");
                   await onResume({
                     action: "regenerate",
                     feedback: fb,
@@ -264,15 +342,21 @@ export function ReviewDrawer({
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--text)] transition hover:border-[var(--gold-border)] hover:text-[var(--gold)] disabled:opacity-40"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
+                {isBusy && loadingLabel.startsWith("Regenerating") ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
                 Regenerate
               </button>
               <button
                 type="button"
                 disabled={isBusy}
+                title="Run web research again and rewrite draft"
                 onClick={async () => {
                   const fb = feedback.trim();
                   setFeedback("");
+                  setLoadingLabel("Re-researching & updating draft...");
                   await onResume({
                     action: "re_research",
                     feedback: fb || undefined,
@@ -280,7 +364,11 @@ export function ReviewDrawer({
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
               >
-                <Search className="h-3.5 w-3.5" />
+                {isBusy && loadingLabel.startsWith("Re-researching") ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" />
+                )}
                 Re-research
               </button>
             </div>

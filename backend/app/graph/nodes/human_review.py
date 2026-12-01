@@ -76,7 +76,7 @@ def human_review(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
         "draft": final_draft,
         "draft_version": draft_version,
     }
-    if action in ("regenerate", "re_research"):
+    if action in ("regenerate", "re_research", "update"):
         updates["revision_count"] = 0
     if action == "reject":
         updates["assistant_reply"] = "Draft rejected. Let me know if you want to try a different angle."

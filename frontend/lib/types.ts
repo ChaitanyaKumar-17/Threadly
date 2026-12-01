@@ -147,12 +147,13 @@ export interface ThreadStateResponse {
   current_post: PostItem | null;
 }
 
-export type ResumeAction = "approve" | "save_only" | "regenerate" | "re_research" | "reject";
+export type ResumeAction = "approve" | "save_only" | "regenerate" | "re_research" | "update" | "reject";
 
 export interface ResumeDecisionInput {
   action: ResumeAction;
   text?: string;
   feedback?: string;
+  selected_text?: string;
   confirm_publish?: boolean;
 }
 

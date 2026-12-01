@@ -5,7 +5,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ThreadMode = Literal["chat", "series"]
-ResumeAction = Literal["approve", "save_only", "regenerate", "re_research", "reject"]
+ResumeAction = Literal["approve", "save_only", "regenerate", "re_research", "update", "reject"]
 
 
 class ThreadCreate(BaseModel):
@@ -127,6 +127,7 @@ class ResumeDecision(BaseModel):
     action: ResumeAction
     text: str | None = None
     feedback: str | None = None
+    selected_text: str | None = None
     image_ids: list[int] | None = None
     confirm_publish: bool = False
 
