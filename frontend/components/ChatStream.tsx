@@ -35,14 +35,58 @@ export function ChatStream({
     return map;
   }, [posts]);
 
+  const visibleMessages = useMemo(() => {
+    // Keep only the latest draft_card per post and omit drawer review_feedback clutter
+    const latestCardIdByPost = new Map<number, number>();
+    const parsedMeta = new Map<number, Record<string, unknown> | null>();
+
+    for (const msg of messages) {
+      let meta: Record<string, unknown> | null = null;
+      if (msg.meta_json) {
+        try {
+          meta = JSON.parse(msg.meta_json) as Record<string, unknown>;
+        } catch {
+          meta = null;
+        }
+      }
+      parsedMeta.set(msg.id, meta);
+      if (meta?.type === "draft_card") {
+        const postId = typeof meta.post_id === "number" ? meta.post_id : msg.post_id;
+        if (typeof postId === "number") {
+          latestCardIdByPost.set(postId, msg.id);
+        }
+      }
+    }
+
+    return messages.filter((msg) => {
+      const meta = parsedMeta.get(msg.id);
+      if (meta?.type === "review_feedback") {
+        return false;
+      }
+      if (meta?.type === "draft_card") {
+        const postId = typeof meta.post_id === "number" ? meta.post_id : msg.post_id;
+        if (typeof postId === "number") {
+          if (latestCardIdByPost.get(postId) !== msg.id) {
+            return false;
+          }
+          const post = postsById.get(postId);
+          if (post?.status === "rejected") {
+            return false;
+          }
+        }
+      }
+      return true;
+    });
+  }, [messages, postsById]);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, optimisticUserMsg, streamingReply, pendingPostId]);
+  }, [visibleMessages.length, optimisticUserMsg, streamingReply, pendingPostId]);
 
   return (
     <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-3xl space-y-4">
-        {messages.length === 0 && !optimisticUserMsg && (
+        {visibleMessages.length === 0 && !optimisticUserMsg && (
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-sm text-[var(--text-muted)]">
             <p className="font-medium text-[var(--text)]">
               {thread.mode === "series"
@@ -57,7 +101,7 @@ export function ChatStream({
           </div>
         )}
 
-        {messages.map((msg) => (
+        {visibleMessages.map((msg) => (
           <MessageBubble
             key={msg.id}
             message={msg}

@@ -196,3 +196,125 @@ def test_phase5_series_outline_day1_to_day3_and_convert(
         assert converted["series_niche"] == "AI Evals"
         assert converted["series_total_days"] == 10
         assert len(client.get(f"/api/threads/{cid}/messages").json()) >= 2
+
+
+def test_phase5_series_re_research_preserves_day_and_enforces_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Series posts auto-assign day_number, preserve it on re_research, and normalize drifted Day X/N."""
+    async def fake_invoke_llm(_role: str, messages: list[Any], **_kwargs: Any) -> str:
+        prompt_text = str(messages[0].content)
+        lower = prompt_text.lower()
+
+        if "intent classifier" in lower:
+            return json.dumps(
+                {
+                    "type": "new_post",
+                    "topic": "Circuit Breakers",
+                    "instructions": "",
+                    "needs_research": False,
+                    "target_post_id": None,
+                }
+            )
+        if "web search queries" in lower:
+            return json.dumps(["circuit breaker pattern microservices"])
+        if "distill the search results" in lower:
+            return "- Open circuits shed failing downstream calls quickly [1]."
+        if "review this linkedin post draft" in lower:
+            return json.dumps({"passed": True, "issues": []})
+        if "write a high-craft linkedin post" in lower:
+            if "day=2/" in lower and "research" in lower and "[1]" in prompt_text:
+                # Deliberately emit wrong Day 5/100 marker to verify deterministic enforcement
+                return (
+                    "Day 5/100: Circuit breakers isolate cascading downstream failures.\n\n"
+                    "Open circuits shed failing calls quickly [1].\n\n"
+                    "Where do you set your failure threshold?\n\n"
+                    "#Backend #Resilience #Architecture"
+                )
+            return (
+                "Series foundational post about idempotent APIs and clean retries.\n\n"
+                "Always pair exponential backoff with jitter and idempotency keys.\n\n"
+                "How do you prevent duplicate writes?\n\n"
+                "#Backend #APIs #Engineering"
+            )
+        return "Circuit breakers and idempotency."
+
+    for mod in (
+        "app.graph.nodes.route_intent.invoke_llm",
+        "app.graph.nodes.research.invoke_llm",
+        "app.graph.nodes.draft.invoke_llm",
+        "app.graph.nodes.critique.invoke_llm",
+        "app.graph.nodes.save_memory.invoke_llm",
+        "app.graph.nodes.summarize_if_needed.invoke_llm",
+    ):
+        monkeypatch.setattr(mod, fake_invoke_llm)
+
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test-key")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    import httpx
+    import respx
+
+    with respx.mock(assert_all_called=False) as mock_http:
+        mock_http.post("https://api.tavily.com/search").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "title": "Circuit Breaker Pattern",
+                            "url": "https://example.com/cb",
+                            "content": "Circuit breakers stop cascading failures.",
+                        }
+                    ]
+                },
+            )
+        )
+
+        with _make_test_client(tmp_path / "series_day.db", tmp_path / "cp.db") as client:
+            thread = client.post(
+                "/api/threads",
+                json={
+                    "mode": "series",
+                    "title": "100 Days of Backend",
+                    "series_niche": "Backend",
+                    "series_audience": "Engineers",
+                    "series_total_days": 100,
+                },
+            ).json()
+            tid = thread["id"]
+
+            # Day 1 generated via new_post -> auto-assigned day_number = 1, then approved
+            client.post(f"/api/threads/{tid}/messages", json={"content": "Write a post on idempotency"})
+            st1 = client.get(f"/api/threads/{tid}/state").json()
+            p1_id = st1["current_post"]["id"]
+            assert st1["current_post"]["day_number"] == 1
+            assert "Day 1/100" in st1["interrupt_payload"]["draft"]
+
+            client.post(f"/api/threads/{tid}/resume", json={"action": "save_only"})
+
+            # Day 2 generated via new_post -> auto-assigned day_number = 2
+            client.post(f"/api/threads/{tid}/messages", json={"content": "Write a post on circuit breakers"})
+            st2 = client.get(f"/api/threads/{tid}/state").json()
+            p2_id = st2["current_post"]["id"]
+            assert p2_id != p1_id
+            assert st2["current_post"]["day_number"] == 2
+            assert "Day 2/100" in st2["interrupt_payload"]["draft"]
+
+            # User tells chat "research" while Day 2 is pending -> re_research updates Day 2, enforces Day 2/100
+            client.post(f"/api/threads/{tid}/messages", json={"content": "research this with fresh sources"})
+            st3 = client.get(f"/api/threads/{tid}/state").json()
+            assert st3["current_post"]["id"] == p2_id
+            assert st3["current_post"]["day_number"] == 2
+            assert "Day 2/100" in st3["interrupt_payload"]["draft"]
+            assert "Day 5/100" not in st3["interrupt_payload"]["draft"]
+            assert len(st3["current_post"]["sources"]) >= 1
+
+            # Older approved Day 1 post stays intact in /posts
+            all_posts = {p["id"]: p for p in client.get(f"/api/threads/{tid}/posts").json()}
+            assert all_posts[p1_id]["status"] == "approved"
+            assert "idempotency" in (all_posts[p1_id]["final_text"] or "").lower()
+
+    get_settings.cache_clear()

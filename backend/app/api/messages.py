@@ -1,6 +1,7 @@
 """Thread message history, SSE streaming execution, and HITL resume endpoints."""
 
 import json
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -49,6 +50,73 @@ def _get_graph(request: Request) -> Any:
     return graph
 
 
+def _upsert_draft_card_message(
+    db: Session,
+    *,
+    thread_id: int,
+    post_id: int | None,
+    version: int,
+    draft_text: str,
+    approved: bool = False,
+) -> None:
+    """Keep a single draft_card message per post instead of appending one per iteration."""
+    content = (
+        f"Approved post (v{version})."
+        if approved
+        else f"Draft v{version} is ready for review."
+    )
+    meta_payload = json.dumps(
+        {
+            "type": "draft_card",
+            "post_id": post_id,
+            "version": version,
+            "preview": draft_text[:280],
+        }
+    )
+
+    existing_cards: list[Message] = []
+    if post_id is not None:
+        candidates = db.scalars(
+            select(Message)
+            .where(
+                Message.thread_id == thread_id,
+                Message.role == "assistant",
+                Message.post_id == post_id,
+            )
+            .order_by(Message.id.desc())
+        ).all()
+        for candidate in candidates:
+            if not candidate.meta_json:
+                continue
+            try:
+                parsed = json.loads(candidate.meta_json)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(parsed, dict) and parsed.get("type") == "draft_card":
+                existing_cards.append(candidate)
+
+    if existing_cards:
+        latest_card = existing_cards[0]
+        latest_card.content = content
+        latest_card.meta_json = meta_payload
+        for duplicate in existing_cards[1:]:
+            db.delete(duplicate)
+        db.commit()
+        return
+
+    db.add(
+        Message(
+            thread_id=thread_id,
+            post_id=post_id,
+            role="assistant",
+            content=content,
+            meta_json=meta_payload,
+            created_at=utcnow_iso(),
+        )
+    )
+    db.commit()
+
+
 async def _get_pending_interrupt(graph: Any, lg_thread_id: str) -> dict[str, Any] | None:
     """Return the first active interrupt payload for a thread, if any."""
     config = {"configurable": {"thread_id": lg_thread_id}}
@@ -94,28 +162,19 @@ async def _stream_graph_run(
                     payload = getattr(interrupt_obj, "value", interrupt_obj)
                     payload_dict = dict(payload) if isinstance(payload, dict) else {"value": payload}
 
-                    # Persist an assistant draft_card message for the chat stream
+                    # Upsert a single assistant draft_card message per post to avoid iteration clutter
                     if latest_draft_info or payload_dict.get("post_id"):
                         post_id = payload_dict.get("post_id") or (latest_draft_info or {}).get("post_id")
                         version = payload_dict.get("draft_version") or (latest_draft_info or {}).get("version", 1)
                         draft_text = payload_dict.get("draft") or (latest_draft_info or {}).get("draft", "")
-                        msg = Message(
+                        _upsert_draft_card_message(
+                            db,
                             thread_id=thread_id,
                             post_id=post_id,
-                            role="assistant",
-                            content=f"Draft v{version} is ready for review.",
-                            meta_json=json.dumps(
-                                {
-                                    "type": "draft_card",
-                                    "post_id": post_id,
-                                    "version": version,
-                                    "preview": draft_text[:280],
-                                }
-                            ),
-                            created_at=utcnow_iso(),
+                            version=int(version),
+                            draft_text=draft_text,
+                            approved=False,
                         )
-                        db.add(msg)
-                        db.commit()
 
                     yield _sse_event("interrupt", payload_dict)
                     continue
@@ -162,6 +221,28 @@ async def _stream_graph_run(
                         )
                         db.commit()
                         persisted_reply = True
+
+                    if node_name == "save_memory" and node_output.get("current_post_id"):
+                        db.expire_all()
+                        saved_post = db.get(Post, int(node_output["current_post_id"]))
+                        if saved_post is not None:
+                            serialized = serialize_post(db, saved_post)
+                            latest_ver = (
+                                serialized.drafts[-1].version
+                                if serialized.drafts
+                                else 1
+                            )
+                            approved_text = serialized.final_text or (
+                                serialized.drafts[-1].text if serialized.drafts else ""
+                            )
+                            _upsert_draft_card_message(
+                                db,
+                                thread_id=thread_id,
+                                post_id=saved_post.id,
+                                version=latest_ver,
+                                draft_text=approved_text,
+                                approved=True,
+                            )
 
                     if node_output.get("ui_action") == "open_review":
                         yield _sse_event("open_review", {"thread_id": thread_id})
@@ -235,8 +316,17 @@ async def send_message(
 
     pending = await _get_pending_interrupt(graph, thread.lg_thread_id)
     if pending is not None:
+        lowered_msg = user_msg.content.lower()
+        resume_action = (
+            "re_research"
+            if re.search(
+                r"\b(re-?research|research|search again|fresh sources|find sources)\b",
+                lowered_msg,
+            )
+            else "regenerate"
+        )
         graph_input: Any = Command(
-            resume={"action": "regenerate", "feedback": user_msg.content}
+            resume={"action": resume_action, "feedback": user_msg.content}
         )
     else:
         graph_input = {
@@ -281,18 +371,6 @@ async def resume_thread(
             status_code=status.HTTP_409_CONFLICT,
             detail="No pending review interrupt found for this thread.",
         )
-
-    if decision.feedback and decision.feedback.strip():
-        fb_msg = Message(
-            thread_id=thread.id,
-            post_id=pending.get("post_id"),
-            role="user",
-            content=decision.feedback.strip(),
-            meta_json=json.dumps({"type": "review_feedback", "action": decision.action}),
-            created_at=utcnow_iso(),
-        )
-        db.add(fb_msg)
-        db.commit()
 
     return StreamingResponse(
         _stream_graph_run(

@@ -45,7 +45,7 @@ interface ReviewDrawerProps {
   onResume: (decision: ResumeDecisionInput) => Promise<void>;
 }
 
-type DrawerTab = "editor" | "images" | "sources" | "history" | "preview";
+type DrawerTab = "editor" | "images" | "sources" | "preview" | "iterations";
 
 export function ReviewDrawer({
   open,
@@ -71,16 +71,18 @@ export function ReviewDrawer({
   const [isSavingInline, setIsSavingInline] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
+  const isPending = Boolean(
+    pendingInterrupt && (!post || !pendingInterrupt.post_id || pendingInterrupt.post_id === post.id)
+  );
+  const matchingInterrupt = isPending ? pendingInterrupt : null;
+
   const latestDraftText =
-    pendingInterrupt?.draft ??
+    matchingInterrupt?.draft ??
     post?.final_text ??
     post?.drafts?.[post.drafts.length - 1]?.text ??
     "";
 
-  const activePostId = pendingInterrupt?.post_id ?? post?.id ?? null;
-  const isPending = Boolean(
-    pendingInterrupt && (!post || !pendingInterrupt.post_id || pendingInterrupt.post_id === post.id)
-  );
+  const activePostId = post?.id ?? matchingInterrupt?.post_id ?? null;
 
   useEffect(() => {
     setEditorText(latestDraftText);
@@ -106,11 +108,11 @@ export function ReviewDrawer({
 
   if (!open || (!post && !pendingInterrupt)) return null;
 
-  const sources = pendingInterrupt?.sources ?? post?.sources ?? [];
+  const sources = matchingInterrupt?.sources ?? post?.sources ?? [];
   const drafts = post?.drafts ?? [];
   const images = post?.images ?? [];
   const versionNumber =
-    pendingInterrupt?.draft_version ??
+    matchingInterrupt?.draft_version ??
     drafts[drafts.length - 1]?.version ??
     1;
   const status = post?.status ?? (isPending ? "in_review" : "drafting");
@@ -138,6 +140,11 @@ export function ReviewDrawer({
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-5 py-4">
           <div className="flex flex-wrap items-center gap-2">
+            {post?.day_number ? (
+              <span className="rounded-md border border-[var(--gold-border)] bg-[var(--gold-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--gold)]">
+                Day {post.day_number}
+              </span>
+            ) : null}
             <h2 className="text-base font-semibold">
               Review Draft · v{versionNumber}
             </h2>
@@ -164,8 +171,8 @@ export function ReviewDrawer({
               { id: "editor", label: "Editor" },
               { id: "images", label: `Images (${images.length})` },
               { id: "sources", label: `Sources (${sources.length})` },
-              { id: "history", label: `History (${drafts.length})` },
               { id: "preview", label: "Preview" },
+              { id: "iterations", label: `Iterations (${drafts.length})` },
             ] as const
           ).map((item) => (
             <button
@@ -187,7 +194,7 @@ export function ReviewDrawer({
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {tab === "editor" && (
             <>
-              <CritiquePanel critique={pendingInterrupt?.critique} />
+              <CritiquePanel critique={matchingInterrupt?.critique} />
               <DraftEditor
                 text={editorText}
                 isDirty={isDirty}
@@ -237,8 +244,9 @@ export function ReviewDrawer({
 
           {tab === "sources" && <SourcesPanel sources={sources} />}
 
-          {tab === "history" && (
+          {tab === "iterations" && (
             <VersionHistory
+              key={activePostId ?? "none"}
               drafts={drafts}
               currentEditorText={editorText}
               onRestore={(restoredText) => {

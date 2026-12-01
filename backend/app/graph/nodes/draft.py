@@ -36,6 +36,50 @@ def _strip_accidental_markdown(text: str) -> str:
     return cleaned.strip()
 
 
+def _next_series_day_number(db: Any, thread_id: int) -> int:
+    """Return the next sequential day_number for a series thread."""
+    existing_days = db.scalars(
+        select(Post.day_number).where(
+            Post.thread_id == thread_id,
+            Post.day_number.is_not(None),
+            Post.status != "rejected",
+        )
+    ).all()
+    max_day = max((int(d) for d in existing_days if d is not None), default=0)
+    return max_day + 1
+
+
+def _enforce_series_marker(
+    text: str, *, day_number: int, series_total: int, marker_format: str
+) -> str:
+    """Ensure series posts carry the exact Day X/total marker rather than a drifted day number."""
+    try:
+        expected = str(marker_format or "Day {day}/{total}").format(
+            day=day_number, total=series_total
+        )
+    except Exception:
+        expected = f"Day {day_number}/{series_total}"
+
+    updated = re.sub(r"\bDay\s+\d+\s*/\s*\d+\b", expected, text, flags=re.IGNORECASE)
+    updated = re.sub(
+        r"\bDay\s+\d+\s+of\s+\d+\b", expected, updated, flags=re.IGNORECASE
+    )
+    if re.search(rf"\bday\s+{day_number}\b", updated, flags=re.IGNORECASE):
+        return updated
+
+    header_replaced, count = re.subn(
+        r"(?m)^(Day\s+\d+\b(?:\s*[:\-—|])?)",
+        expected,
+        updated,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    if count > 0:
+        return header_replaced
+
+    return f"{expected}\n\n{updated}".strip()
+
+
 async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
     """Generate or revise a LinkedIn post draft and persist Draft vN in SQLite."""
     thread_id = state["thread_id"]
@@ -54,6 +98,28 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
     selected_text = str(human_decision.get("selected_text") or "").strip()
     critique = state.get("critique") or {}
     critique_issues = critique.get("issues") or []
+
+    post_id = state.get("current_post_id")
+    is_new_post_intent = intent.get("type") in ("new_post", "next_day") and not (
+        human_action in ("regenerate", "update", "re_research") or critique_issues
+    )
+    day_number = state.get("day_number")
+    series_total = profile.get("series_total_days") or 100
+
+    with node_db_session(config) as db:
+        existing_post: Post | None = None
+        if post_id and not is_new_post_intent:
+            existing_post = db.scalar(
+                select(Post).where(Post.id == post_id, Post.thread_id == thread_id)
+            )
+        if mode == "series":
+            if existing_post is not None:
+                if day_number is None and existing_post.day_number is not None:
+                    day_number = existing_post.day_number
+                elif day_number is None:
+                    day_number = _next_series_day_number(db, thread_id)
+            elif day_number is None:
+                day_number = _next_series_day_number(db, thread_id)
 
     if human_action == "update" and previous_draft:
         prompt = render_prompt(
@@ -83,8 +149,6 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
                 "Critique issues to fix:\n" + "\n".join(f"- {issue}" for issue in critique_issues)
             )
 
-        day_number = state.get("day_number")
-        series_total = profile.get("series_total_days") or 100
         series_marker = (
             str(profile.get("series_marker_format") or "Day {day}/{total}").format(
                 day=day_number or 1,
@@ -137,14 +201,17 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
         model_override=profile.get("llm_model"),
     )
     draft_text = _strip_accidental_markdown(raw_draft)
+    if mode == "series" and day_number is not None:
+        draft_text = _enforce_series_marker(
+            draft_text,
+            day_number=day_number,
+            series_total=series_total,
+            marker_format=str(profile.get("series_marker_format") or "Day {day}/{total}"),
+        )
 
     sources = state.get("sources", [])
     with node_db_session(config) as db:
         now = utcnow_iso()
-        post_id = state.get("current_post_id")
-        is_new_post_intent = intent.get("type") in ("new_post", "next_day") and not (
-            human_action in ("regenerate", "update") or critique_issues
-        )
 
         post: Post | None = None
         if post_id and not is_new_post_intent:
@@ -190,6 +257,8 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
                 img.position = idx
         else:
             post.topic = topic
+            if mode == "series" and day_number is not None and post.day_number is None:
+                post.day_number = day_number
             post.status = "in_review"
             if sources:
                 post.sources_json = json.dumps(sources)
@@ -221,6 +290,7 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
 
     return {
         "current_post_id": saved_post_id,
+        "day_number": day_number,
         "draft": draft_text,
         "draft_version": next_version,
         "revision_count": new_revision_count,

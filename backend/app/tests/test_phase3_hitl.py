@@ -165,6 +165,24 @@ def test_phase3_hitl_regenerate_human_edit_and_save_only(
             assert final_state["current_post"]["final_text"] == edited_body
             assert len(final_state["current_post"]["drafts"]) == 4
 
+            # Chat stays clutter-free: only 1 upserted draft_card for this post and no review_feedback clutter
+            msgs = client.get(f"/api/threads/{tid}/messages").json()
+            draft_cards = []
+            feedback_msgs = []
+            for m in msgs:
+                if not m.get("meta_json"):
+                    continue
+                meta = json.loads(m["meta_json"])
+                if meta.get("type") == "draft_card":
+                    draft_cards.append(meta)
+                elif meta.get("type") == "review_feedback":
+                    feedback_msgs.append(meta)
+            assert len(draft_cards) == 1
+            assert draft_cards[0]["post_id"] == post_id
+            assert draft_cards[0]["version"] == 4
+            assert edited_body[:80] in draft_cards[0]["preview"]
+            assert len(feedback_msgs) == 0
+
     get_settings.cache_clear()
 
 

@@ -446,10 +446,16 @@ export function ThreadWorkspace() {
     ? threadState.interrupt_payload
     : null;
 
+  const targetReviewPostId =
+    reviewPostId ?? pendingInterrupt?.post_id ?? threadState?.current_post?.id ?? null;
+
   const reviewedPost =
-    posts.find((p) => p.id === (reviewPostId ?? pendingInterrupt?.post_id ?? threadState?.current_post?.id)) ??
-    threadState?.current_post ??
-    null;
+    targetReviewPostId === null
+      ? null
+      : posts.find((p) => p.id === targetReviewPostId) ??
+        (threadState?.current_post?.id === targetReviewPostId
+          ? threadState.current_post
+          : null);
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[var(--bg)] text-[var(--text)]">
@@ -822,7 +828,10 @@ export function ThreadWorkspace() {
         dryRun={settings?.dry_run ?? true}
         isBusy={isStreaming}
         isUploadingImage={isUploadingImage}
-        onClose={() => setReviewOpen(false)}
+        onClose={() => {
+          setReviewOpen(false);
+          setReviewPostId(null);
+        }}
         onSaveEdit={handleSaveEdit}
         onUploadPostImages={handleUploadPostImages}
         onReorderImages={handleReorderImages}

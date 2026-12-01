@@ -41,7 +41,8 @@ def _parse_queries_json(raw: str, fallback_topic: str) -> list[str]:
 async def research(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
     """Run web research via Tavily and distill findings into [n]-cited bullets."""
     intent = state.get("intent", {})
-    if intent.get("needs_research") is False:
+    human_action = str((state.get("human_decision") or {}).get("action") or "")
+    if human_action != "re_research" and intent.get("needs_research") is False:
         return {
             "search_queries": [],
             "research_notes": state.get("research_notes", "") if intent.get("type") != "new_post" else "",

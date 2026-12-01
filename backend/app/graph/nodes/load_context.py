@@ -54,6 +54,7 @@ async def load_context(state: ThreadState, config: RunnableConfig) -> dict[str, 
         # Ensure DB messages are available if graph state has no prior messages
         db_messages = load_recent_thread_messages(db, thread_id, limit=20)
         current_post_id = state.get("current_post_id")
+        day_number = state.get("day_number")
         draft_text = state.get("draft", "")
         draft_version = state.get("draft_version", 0)
         topic = state.get("topic", "")
@@ -70,7 +71,12 @@ async def load_context(state: ThreadState, config: RunnableConfig) -> dict[str, 
             )
             if latest_post is not None:
                 current_post_id = latest_post.id
+                day_number = latest_post.day_number
                 topic = latest_post.topic or topic
+        elif day_number is None:
+            active_post = db.get(Post, current_post_id)
+            if active_post is not None:
+                day_number = active_post.day_number
                 latest_draft = db.scalar(
                     select(Draft)
                     .where(Draft.post_id == latest_post.id)
@@ -83,6 +89,7 @@ async def load_context(state: ThreadState, config: RunnableConfig) -> dict[str, 
 
         return {
             "mode": "series" if thread.mode == "series" else "chat",
+            "day_number": day_number,
             "thread_profile": profile,
             "conversation_summary": thread.conversation_summary,
             "posts_summary": thread.posts_summary,

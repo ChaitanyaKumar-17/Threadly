@@ -45,6 +45,13 @@ def run_rule_critique(
         issues.append("Remove Markdown syntax (**bold**, ## headings, or code fences); LinkedIn is plain text.")
 
     if mode == "series" and day_number is not None:
+        mismatched = [
+            m.group(0)
+            for m in re.finditer(r"\bday\s+(\d+)\s*/\s*\d+\b", lowered)
+            if int(m.group(1)) != day_number
+        ]
+        if mismatched:
+            issues.append(f"Replace {mismatched[0]} with the exact marker for Day {day_number}.")
         if f"day {day_number}" not in lowered:
             issues.append(f"Include the series marker for Day {day_number}.")
 

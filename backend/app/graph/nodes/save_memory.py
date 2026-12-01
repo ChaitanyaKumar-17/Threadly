@@ -70,6 +70,7 @@ async def save_memory(state: ThreadState, config: RunnableConfig) -> dict[str, A
         reply = "Post saved to thread memory."
 
     return {
+        "current_post_id": post_id,
         "assistant_reply": reply,
         "messages": [AIMessage(content=reply)],
     }

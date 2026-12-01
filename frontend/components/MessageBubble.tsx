@@ -33,14 +33,17 @@ export function MessageBubble({
     const version = typeof meta.version === "number" ? meta.version : 1;
     const preview = typeof meta.preview === "string" ? meta.preview : message.content;
     const post = postId ? postsById.get(postId) ?? null : null;
+    const latestDraft = post?.drafts?.length ? post.drafts[post.drafts.length - 1] : null;
+    const resolvedVersion = latestDraft?.version ?? version;
+    const resolvedPreview = post?.final_text ?? latestDraft?.text ?? preview;
 
     return (
       <div className="flex justify-start">
         <div className="w-full max-w-[92%]">
           <DraftCard
             postId={postId ?? null}
-            version={version}
-            preview={preview}
+            version={resolvedVersion}
+            preview={resolvedPreview}
             post={post}
             isActiveReview={Boolean(postId && pendingPostId === postId)}
             onOpenReview={onOpenReview}
