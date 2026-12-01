@@ -10,6 +10,7 @@ import {
   Pencil,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Sun,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import { NewThreadDialog } from "@/components/NewThreadDialog";
 import { QuickActionChips } from "@/components/QuickActionChips";
 import { ReviewDrawer } from "@/components/ReviewDrawer";
 import { SettingsDialog } from "@/components/SettingsDialog";
+import { ThreadSettingsDialog } from "@/components/ThreadSettingsDialog";
 import { ThreadSidebar } from "@/components/ThreadSidebar";
 import { WorkflowStepper } from "@/components/WorkflowStepper";
 import { useTheme } from "@/components/providers";
@@ -49,9 +51,10 @@ export function ThreadWorkspace() {
   const [optimisticUserMsg, setOptimisticUserMsg] = useState<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Review drawer state
+  // Review drawer & thread overrides state
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewPostId, setReviewPostId] = useState<number | null>(null);
+  const [threadSettingsOpen, setThreadSettingsOpen] = useState(false);
 
   const { data: threads = [], isLoading: threadsLoading } = useQuery({
     queryKey: ["threads", showArchived, searchQuery],
@@ -168,6 +171,21 @@ export function ThreadWorkspace() {
       payload: { archived: !thread.archived },
     });
     toast.success(thread.archived ? "Thread restored" : "Thread archived");
+  };
+
+  const forkMutation = useMutation({
+    mutationFn: (id: number) => threadsApi.fork(id),
+    onSuccess: (forked) => {
+      void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      setShowArchived(false);
+      setSelectedThreadId(forked.id);
+      toast.success(`Forked "${forked.title}"`);
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const handleForkThread = async (thread: Thread) => {
+    await forkMutation.mutateAsync(thread.id);
   };
 
   const commitHeaderRename = async () => {
@@ -311,6 +329,7 @@ export function ThreadWorkspace() {
         onRenameThread={handleRename}
         onTogglePin={handleTogglePin}
         onToggleArchive={handleToggleArchive}
+        onForkThread={handleForkThread}
         onRequestDelete={(thread) => setDeleteTarget(thread)}
       />
 
@@ -376,6 +395,17 @@ export function ThreadWorkspace() {
           </div>
 
           <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+            {activeThread && (
+              <button
+                type="button"
+                onClick={() => setThreadSettingsOpen(true)}
+                title="Thread overrides & isolated memory"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 font-medium text-[var(--text-muted)] transition hover:border-[var(--gold-border)] hover:text-[var(--gold)]"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Memory</span>
+              </button>
+            )}
             {pendingInterrupt && (
               <button
                 type="button"
@@ -548,6 +578,21 @@ export function ThreadWorkspace() {
       />
 
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
+      <ThreadSettingsDialog
+        open={threadSettingsOpen}
+        thread={activeThread}
+        isSaving={updateMutation.isPending}
+        onClose={() => setThreadSettingsOpen(false)}
+        onSave={async (payload) => {
+          if (!activeThread) return;
+          await updateMutation.mutateAsync({
+            id: activeThread.id,
+            payload,
+          });
+          toast.success("Thread overrides saved");
+        }}
+      />
 
       {deleteTarget && (
         <div

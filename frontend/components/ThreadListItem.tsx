@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  GitFork,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  PinOff,
+  Trash2,
+} from "lucide-react";
 
 import type { Thread } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -13,6 +22,7 @@ interface ThreadListItemProps {
   onRename: (id: number, title: string) => Promise<void>;
   onTogglePin: (thread: Thread) => Promise<void>;
   onToggleArchive: (thread: Thread) => Promise<void>;
+  onFork: (thread: Thread) => Promise<void>;
   onDelete: (thread: Thread) => void;
 }
 
@@ -23,6 +33,7 @@ export function ThreadListItem({
   onRename,
   onTogglePin,
   onToggleArchive,
+  onFork,
   onDelete,
 }: ThreadListItemProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -157,6 +168,17 @@ export function ThreadListItem({
                     Pin
                   </>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void onFork(thread);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--text)] hover:bg-[var(--surface-hover)]"
+              >
+                <GitFork className="h-3.5 w-3.5" />
+                Fork thread
               </button>
               <button
                 type="button"

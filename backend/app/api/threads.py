@@ -1,5 +1,6 @@
 """Thread CRUD API endpoints."""
 
+import json
 import sqlite3
 import uuid
 from pathlib import Path
@@ -10,8 +11,15 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.models import Image, Post, Thread, utcnow_iso
+from app.models import Draft, Image, Message, Post, Thread, utcnow_iso
 from app.schemas import ThreadCreate, ThreadOut, ThreadUpdate
+from app.services.memory import (
+    CONVERSATION_WINDOW,
+    POSTS_WINDOW,
+    _set_meta_int,
+    cleanup_thread_meta_keys,
+    index_search_item,
+)
 
 router = APIRouter(prefix="/threads", tags=["threads"])
 
@@ -179,6 +187,138 @@ def update_thread(
     return _serialize_thread(db, thread)
 
 
+@router.post("/{thread_id}/fork", response_model=ThreadOut, status_code=status.HTTP_201_CREATED)
+def fork_thread(thread_id: int, db: Session = Depends(get_db)) -> ThreadOut:
+    """Fork a thread's messages, summaries, and posts into an independent thread."""
+    source = _get_thread_or_404(db, thread_id)
+    now = utcnow_iso()
+
+    forked = Thread(
+        lg_thread_id=str(uuid.uuid4()),
+        title=f"Fork of {source.title}"[:255],
+        mode=source.mode,
+        pinned=0,
+        archived=0,
+        tone=source.tone,
+        style_guide=source.style_guide,
+        series_niche=source.series_niche,
+        series_audience=source.series_audience,
+        series_total_days=source.series_total_days,
+        series_outline_json=source.series_outline_json,
+        conversation_summary=source.conversation_summary,
+        posts_summary=source.posts_summary,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(forked)
+    db.flush()
+
+    source_posts = db.scalars(
+        select(Post).where(Post.thread_id == source.id).order_by(Post.id.asc())
+    ).all()
+    post_id_map: dict[int, int] = {}
+    copied_approved_posts: list[Post] = []
+
+    for old_post in source_posts:
+        new_status = "approved" if old_post.status == "published" else (
+            "drafting" if old_post.status == "in_review" else old_post.status
+        )
+        new_post = Post(
+            thread_id=forked.id,
+            day_number=old_post.day_number,
+            topic=old_post.topic,
+            status=new_status,
+            final_text=old_post.final_text,
+            summary=old_post.summary,
+            sources_json=old_post.sources_json,
+            linkedin_urn=None,
+            linkedin_url=None,
+            published_at=None,
+            created_at=old_post.created_at,
+            updated_at=now,
+        )
+        db.add(new_post)
+        db.flush()
+        post_id_map[old_post.id] = new_post.id
+        if new_post.status in ("approved", "published"):
+            copied_approved_posts.append(new_post)
+
+        old_drafts = db.scalars(
+            select(Draft).where(Draft.post_id == old_post.id).order_by(Draft.version.asc())
+        ).all()
+        for old_draft in old_drafts:
+            db.add(
+                Draft(
+                    post_id=new_post.id,
+                    version=old_draft.version,
+                    text=old_draft.text,
+                    origin=old_draft.origin,
+                    feedback=old_draft.feedback,
+                    created_at=old_draft.created_at,
+                )
+            )
+
+        if new_post.final_text or new_post.summary:
+            index_search_item(
+                db,
+                thread_id=forked.id,
+                kind="post",
+                ref_id=new_post.id,
+                content=f"{new_post.topic or ''}\n{new_post.summary or ''}\n{new_post.final_text or ''}".strip(),
+            )
+
+    source_messages = db.scalars(
+        select(Message).where(Message.thread_id == source.id).order_by(Message.id.asc())
+    ).all()
+    copied_messages: list[Message] = []
+    for old_msg in source_messages:
+        new_meta = old_msg.meta_json
+        if new_meta and old_msg.post_id in post_id_map:
+            try:
+                parsed_meta = json.loads(new_meta)
+                if isinstance(parsed_meta, dict) and "post_id" in parsed_meta:
+                    parsed_meta["post_id"] = post_id_map[old_msg.post_id]
+                    new_meta = json.dumps(parsed_meta)
+            except json.JSONDecodeError:
+                pass
+
+        new_msg = Message(
+            thread_id=forked.id,
+            post_id=post_id_map.get(old_msg.post_id) if old_msg.post_id else None,
+            role=old_msg.role,
+            content=old_msg.content,
+            meta_json=new_meta,
+            created_at=old_msg.created_at,
+        )
+        db.add(new_msg)
+        db.flush()
+        copied_messages.append(new_msg)
+        index_search_item(
+            db,
+            thread_id=forked.id,
+            kind="message",
+            ref_id=new_msg.id,
+            content=new_msg.content,
+        )
+
+    if source.conversation_summary and len(copied_messages) > CONVERSATION_WINDOW:
+        _set_meta_int(
+            db,
+            f"_meta:thread:{forked.id}:conv_until",
+            copied_messages[-CONVERSATION_WINDOW - 1].id,
+        )
+    if source.posts_summary and len(copied_approved_posts) > POSTS_WINDOW:
+        _set_meta_int(
+            db,
+            f"_meta:thread:{forked.id}:posts_until",
+            copied_approved_posts[-POSTS_WINDOW - 1].id,
+        )
+
+    db.commit()
+    db.refresh(forked)
+    return _serialize_thread(db, forked)
+
+
 @router.delete("/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_thread(thread_id: int, db: Session = Depends(get_db)) -> None:
     """Delete a thread and cascade to messages, posts, drafts, images, FTS rows, and checkpoints."""
@@ -190,6 +330,7 @@ def delete_thread(thread_id: int, db: Session = Depends(get_db)) -> None:
     ).all()
 
     db.execute(text("DELETE FROM search_index WHERE thread_id = :tid"), {"tid": thread_id})
+    cleanup_thread_meta_keys(db, thread_id)
     db.delete(thread)
     db.commit()
 

@@ -12,6 +12,7 @@ from app.services.memory import (
     load_recent_thread_messages,
     load_recent_thread_posts,
     load_thread_profile,
+    maybe_compress_conversation_memory,
     query_thread_fts,
 )
 
@@ -40,6 +41,9 @@ async def load_context(state: ThreadState, config: RunnableConfig) -> dict[str, 
             raise ValueError(f"Thread {thread_id} not found")
 
         profile = load_thread_profile(db, thread)
+        await maybe_compress_conversation_memory(
+            db, thread, fast_model_override=profile.get("llm_fast_model")
+        )
         recent_posts = load_recent_thread_posts(db, thread_id, limit=7)
         related_posts = (
             query_thread_fts(db, thread_id, query_text, limit=3)

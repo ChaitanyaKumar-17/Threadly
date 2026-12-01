@@ -4,12 +4,22 @@ import json
 import re
 from typing import Any
 
+from langchain_core.messages import HumanMessage
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.api.settings import DEFAULT_SETTING_VALUES, _load_db_settings
 from app.config import get_settings
-from app.models import Message, Post, Thread, utcnow_iso
+from app.models import Message, Post, Setting, Thread, utcnow_iso
+from app.services.llm import invoke_llm
+from app.services.prompts import render_prompt
+
+CONVERSATION_WINDOW = 20
+CONVERSATION_MSG_THRESHOLD = 30
+CONVERSATION_CHAR_THRESHOLD = 24000
+POSTS_WINDOW = 7
+POSTS_COUNT_THRESHOLD = 15
+POSTS_CHAR_THRESHOLD = 6000
 
 
 def load_thread_profile(db: Session, thread: Thread) -> dict[str, Any]:
@@ -176,3 +186,168 @@ def save_post_memory_record(
     db.commit()
     db.refresh(post)
     return post
+
+
+def _get_meta_int(db: Session, key: str) -> int:
+    """Read an integer checkpoint key from the settings table."""
+    row = db.get(Setting, key)
+    if row and row.value:
+        try:
+            return int(row.value)
+        except ValueError:
+            return 0
+    return 0
+
+
+def _set_meta_int(db: Session, key: str, value: int) -> None:
+    """Persist an integer checkpoint key in the settings table."""
+    row = db.get(Setting, key)
+    if row is None:
+        db.add(Setting(key=key, value=str(value)))
+    else:
+        row.value = str(value)
+
+
+def cleanup_thread_meta_keys(db: Session, thread_id: int) -> None:
+    """Delete per-thread memory compression cursor keys."""
+    for suffix in ("conv_until", "posts_until"):
+        row = db.get(Setting, f"_meta:thread:{thread_id}:{suffix}")
+        if row is not None:
+            db.delete(row)
+
+
+async def maybe_compress_conversation_memory(
+    db: Session,
+    thread: Thread,
+    *,
+    fast_model_override: str | None = None,
+) -> bool:
+    """Compress messages older than the last 20 into thread.conversation_summary."""
+    all_messages = db.scalars(
+        select(Message)
+        .where(Message.thread_id == thread.id)
+        .order_by(Message.id.asc())
+    ).all()
+
+    if len(all_messages) <= CONVERSATION_WINDOW:
+        return False
+
+    total_chars = sum(len(m.content) for m in all_messages)
+    if (
+        len(all_messages) <= CONVERSATION_MSG_THRESHOLD
+        and total_chars <= CONVERSATION_CHAR_THRESHOLD
+    ):
+        return False
+
+    meta_key = f"_meta:thread:{thread.id}:conv_until"
+    last_until_id = _get_meta_int(db, meta_key)
+    older_messages = all_messages[:-CONVERSATION_WINDOW]
+    to_compress = [m for m in older_messages if m.id > last_until_id]
+    if not to_compress:
+        return False
+
+    messages_text = "\n".join(
+        f"[{m.role}] {m.content.strip()}" for m in to_compress if m.content.strip()
+    )
+    if not messages_text:
+        _set_meta_int(db, meta_key, to_compress[-1].id)
+        db.commit()
+        return False
+
+    prompt = render_prompt(
+        "summarize_conversation",
+        existing_summary=thread.conversation_summary or "(none)",
+        messages_text=messages_text,
+    )
+    try:
+        new_summary = (
+            await invoke_llm(
+                "fast",
+                [HumanMessage(content=prompt)],
+                fast_model_override=fast_model_override,
+            )
+        ).strip()
+    except Exception:
+        # Deterministic fallback preserves older user statements if LLM is unavailable
+        user_lines = [
+            f"- {m.content.strip()[:160]}"
+            for m in to_compress
+            if m.role == "user" and m.content.strip()
+        ]
+        combined = "\n".join(
+            part for part in (thread.conversation_summary, *user_lines) if part
+        )
+        new_summary = combined[-2000:]
+
+    if new_summary:
+        thread.conversation_summary = new_summary
+        thread.updated_at = utcnow_iso()
+    _set_meta_int(db, meta_key, to_compress[-1].id)
+    db.commit()
+    return True
+
+
+async def maybe_compress_posts_memory(
+    db: Session,
+    thread: Thread,
+    *,
+    fast_model_override: str | None = None,
+) -> bool:
+    """Compress approved/published posts older than the last 7 into thread.posts_summary."""
+    all_posts = db.scalars(
+        select(Post)
+        .where(
+            Post.thread_id == thread.id,
+            Post.status.in_(("approved", "published")),
+        )
+        .order_by(Post.id.asc())
+    ).all()
+
+    if len(all_posts) <= POSTS_WINDOW:
+        return False
+
+    total_chars = sum(len(p.summary or p.final_text or "") for p in all_posts)
+    if (
+        len(all_posts) <= POSTS_COUNT_THRESHOLD
+        and total_chars <= POSTS_CHAR_THRESHOLD
+    ):
+        return False
+
+    meta_key = f"_meta:thread:{thread.id}:posts_until"
+    last_until_id = _get_meta_int(db, meta_key)
+    older_posts = all_posts[:-POSTS_WINDOW]
+    to_compress = [p for p in older_posts if p.id > last_until_id]
+    if not to_compress:
+        return False
+
+    posts_text = "\n".join(
+        f"- {'Day ' + str(p.day_number) + ' — ' if p.day_number else ''}"
+        f"{p.topic or 'Untitled'}: {p.summary or (p.final_text or '')[:240]}"
+        for p in to_compress
+    )
+
+    prompt = render_prompt(
+        "summarize_posts",
+        existing_posts_summary=thread.posts_summary or "(none)",
+        posts_text=posts_text,
+    )
+    try:
+        new_summary = (
+            await invoke_llm(
+                "fast",
+                [HumanMessage(content=prompt)],
+                fast_model_override=fast_model_override,
+            )
+        ).strip()
+    except Exception:
+        new_summary = "\n".join(
+            part for part in (thread.posts_summary, posts_text) if part
+        )[-2500:]
+
+    if new_summary:
+        thread.posts_summary = new_summary
+        thread.updated_at = utcnow_iso()
+    _set_meta_int(db, meta_key, to_compress[-1].id)
+    db.commit()
+    return True
+

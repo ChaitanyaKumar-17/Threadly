@@ -103,10 +103,10 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
     )
 
     with node_db_session(config) as db:
-        history = load_recent_thread_messages(db, thread_id, limit=12)
+        history = load_recent_thread_messages(db, thread_id, limit=20)
 
     lc_messages: list[Any] = [SystemMessage(content=prompt)]
-    for item in history[-6:]:
+    for item in history:
         if item["role"] == "user":
             lc_messages.append(HumanMessage(content=item["content"]))
         elif item["role"] == "assistant":

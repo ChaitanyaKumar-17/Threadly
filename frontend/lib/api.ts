@@ -67,6 +67,12 @@ export const threadsApi = {
     });
   },
 
+  fork(id: number): Promise<Thread> {
+    return apiFetch<Thread>(`/threads/${id}/fork`, {
+      method: "POST",
+    });
+  },
+
   remove(id: number): Promise<void> {
     return apiFetch<void>(`/threads/${id}`, {
       method: "DELETE",

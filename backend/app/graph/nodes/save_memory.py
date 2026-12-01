@@ -8,7 +8,7 @@ from langchain_core.runnables import RunnableConfig
 from app.graph.nodes.db_context import node_db_session
 from app.graph.state import ThreadState
 from app.services.llm import invoke_llm
-from app.services.memory import save_post_memory_record
+from app.services.memory import maybe_compress_posts_memory, save_post_memory_record
 from app.services.prompts import render_prompt
 
 
@@ -53,6 +53,13 @@ async def save_memory(state: ThreadState, config: RunnableConfig) -> dict[str, A
                 linkedin_urn=urn,
                 linkedin_url=url,
             )
+            from app.models import Thread
+
+            thread = db.get(Thread, thread_id)
+            if thread is not None:
+                await maybe_compress_posts_memory(
+                    db, thread, fast_model_override=profile.get("llm_fast_model")
+                )
 
     if urn:
         dry_note = " (DRY RUN)" if publish_result.get("dry_run") else ""

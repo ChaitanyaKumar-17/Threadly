@@ -33,6 +33,7 @@ interface ThreadSidebarProps {
   onRenameThread: (id: number, title: string) => Promise<void>;
   onTogglePin: (thread: Thread) => Promise<void>;
   onToggleArchive: (thread: Thread) => Promise<void>;
+  onForkThread: (thread: Thread) => Promise<void>;
   onRequestDelete: (thread: Thread) => void;
 }
 
@@ -91,6 +92,7 @@ export function ThreadSidebar({
   onRenameThread,
   onTogglePin,
   onToggleArchive,
+  onForkThread,
   onRequestDelete,
 }: ThreadSidebarProps) {
   const { theme, toggleTheme } = useTheme();
@@ -194,6 +196,7 @@ export function ThreadSidebar({
                   onRename={onRenameThread}
                   onTogglePin={onTogglePin}
                   onToggleArchive={onToggleArchive}
+                  onFork={onForkThread}
                   onDelete={onRequestDelete}
                 />
               ))}
