@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+:root,
+.dark {
+  --bg: #070908;
+  --bg-sidebar: #0b0f0d;
+  --surface: #111714;
+  --surface-hover: #18221d;
+  --border: #223028;
+  --text: #f0f5f1;
+  --text-muted: #94a69b;
+  --accent: #16a34a;
+  --accent-hover: #22c55e;
+  --accent-foreground: #f7faf7;
+  --accent-soft: rgba(22, 163, 74, 0.16);
+  --gold: #d4af37;
+  --gold-soft: rgba(212, 175, 55, 0.14);
+  --gold-border: rgba(212, 175, 55, 0.38);
+  --success: #22c55e;
+  --danger: #ef4444;
+}
+
+.light {
+  --bg: #f6f8f5;
+  --bg-sidebar: #ebf1ea;
+  --surface: #ffffff;
+  --surface-hover: #e1eae0;
+  --border: #cdd8cd;
+  --text: #0c140f;
+  --text-muted: #4b5e52;
+  --accent: #15803d;
+  --accent-hover: #166534;
+  --accent-foreground: #ffffff;
+  --accent-soft: rgba(21, 128, 61, 0.12);
+  --gold: #a6780a;
+  --gold-soft: rgba(166, 120, 10, 0.12);
+  --gold-border: rgba(166, 120, 10, 0.36);
+  --success: #15803d;
+  --danger: #dc2626;
+}
+
+html,
+body {
+  height: 100%;
+  background-color: var(--bg);
+  color: var(--text);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+* {
+  border-color: var(--border);
+}
