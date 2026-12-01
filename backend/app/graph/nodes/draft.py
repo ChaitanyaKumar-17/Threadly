@@ -10,10 +10,11 @@ from sqlalchemy import select
 
 from app.graph.nodes.db_context import node_db_session
 from app.graph.state import ThreadState
-from app.models import Draft, Post, utcnow_iso
+from app.models import Draft, Image, Post, utcnow_iso
 from app.services.llm import invoke_llm
 from app.services.memory import load_recent_thread_messages
 from app.services.prompts import render_prompt
+from app.services.storage import MAX_IMAGES_PER_POST
 
 
 def _format_posts_memory(posts: list[dict[str, Any]]) -> str:
@@ -159,6 +160,17 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
             )
             db.add(post)
             db.flush()
+
+            # Attach any images staged from the composer (post_id IS NULL) to this new post
+            staged_images = db.scalars(
+                select(Image)
+                .where(Image.thread_id == thread_id, Image.post_id.is_(None))
+                .order_by(Image.position.asc(), Image.id.asc())
+                .limit(MAX_IMAGES_PER_POST)
+            ).all()
+            for idx, img in enumerate(staged_images):
+                img.post_id = post.id
+                img.position = idx
         else:
             post.topic = topic
             post.status = "in_review"

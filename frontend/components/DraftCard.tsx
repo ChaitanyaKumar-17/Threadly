@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, FileText, Link2, Sparkles } from "lucide-react";
+import { Eye, FileText, ImageIcon, Link2, Sparkles } from "lucide-react";
 
 import { StatusBadge } from "@/components/StatusBadge";
 import type { PostItem } from "@/lib/types";
@@ -24,6 +24,7 @@ export function DraftCard({
 }: DraftCardProps) {
   const displayStatus = post?.status ?? (isActiveReview ? "in_review" : "drafting");
   const sourcesCount = post?.sources?.length ?? 0;
+  const imagesCount = post?.images?.length ?? 0;
   const displayText = post?.drafts?.find((d) => d.version === version)?.text || preview;
 
   return (
@@ -61,6 +62,10 @@ export function DraftCard({
         <span className="inline-flex items-center gap-1">
           <Link2 className="h-3 w-3" />
           {sourcesCount} {sourcesCount === 1 ? "source" : "sources"}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <ImageIcon className="h-3 w-3" />
+          {imagesCount} {imagesCount === 1 ? "image" : "images"}
         </span>
         {post?.day_number ? <span>Day {post.day_number}</span> : null}
       </div>

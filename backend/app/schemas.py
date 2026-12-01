@@ -145,8 +145,37 @@ class DraftOut(BaseModel):
     created_at: str
 
 
+class ImageOut(BaseModel):
+    """Serialized uploaded image attached to a thread or post."""
+
+    id: int
+    thread_id: int
+    post_id: int | None = None
+    filename: str
+    mime_type: str
+    size_bytes: int
+    alt_text: str | None = None
+    position: int = 0
+    linkedin_image_urn: str | None = None
+    url: str
+    created_at: str
+
+
+class ImageUpdate(BaseModel):
+    """Update image alt text or position."""
+
+    alt_text: str | None = None
+    position: int | None = Field(default=None, ge=0)
+
+
+class ImageReorderRequest(BaseModel):
+    """Reorder images belonging to a post."""
+
+    image_ids: list[int]
+
+
 class PostOut(BaseModel):
-    """Serialized LinkedIn post with drafts and sources."""
+    """Serialized LinkedIn post with drafts, sources, and images."""
 
     id: int
     thread_id: int
@@ -162,6 +191,7 @@ class PostOut(BaseModel):
     created_at: str
     updated_at: str
     drafts: list[DraftOut] = []
+    images: list[ImageOut] = []
 
 
 class PostUpdate(BaseModel):

@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.images import router as images_router
 from app.api.messages import router as messages_router
 from app.api.posts import router as posts_router
 from app.api.settings import router as settings_router
@@ -60,6 +61,7 @@ def create_app(checkpoint_db_override: Path | None = None) -> FastAPI:
     app.include_router(threads_router, prefix="/api")
     app.include_router(messages_router, prefix="/api")
     app.include_router(posts_router, prefix="/api")
+    app.include_router(images_router, prefix="/api")
     app.include_router(settings_router, prefix="/api")
     return app
 

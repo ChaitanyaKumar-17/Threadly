@@ -2,10 +2,14 @@
 
 import { AlertTriangle, Send, X } from "lucide-react";
 
+import { imagesApi } from "@/lib/api";
+import type { ImageItem } from "@/lib/types";
+
 interface PublishConfirmDialogProps {
   open: boolean;
   dryRun: boolean;
   finalText: string;
+  images?: ImageItem[];
   isSubmitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -15,6 +19,7 @@ export function PublishConfirmDialog({
   open,
   dryRun,
   finalText,
+  images = [],
   isSubmitting,
   onCancel,
   onConfirm,
@@ -64,6 +69,26 @@ export function PublishConfirmDialog({
         <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3.5 font-sans text-xs leading-relaxed">
           {finalText}
         </pre>
+
+        {images.length > 0 && (
+          <div className="mt-3 space-y-1.5">
+            <div className="text-[11px] font-medium text-[var(--text-muted)]">
+              Attached images ({images.length} ·{" "}
+              {images.length === 1 ? "single image post" : "multi-image post"})
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {images.map((img) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  key={img.id}
+                  src={imagesApi.fileUrl(img.id)}
+                  alt={img.alt_text || img.filename}
+                  className="h-14 w-14 rounded-lg border border-[var(--border)] object-cover"
+                />
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="mt-2 text-right text-[11px] text-[var(--text-muted)]">
           {finalText.length} / 3,000 characters

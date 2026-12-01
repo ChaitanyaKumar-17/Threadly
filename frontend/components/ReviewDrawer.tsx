@@ -13,6 +13,8 @@ import {
 
 import { CritiquePanel } from "@/components/CritiquePanel";
 import { DraftEditor } from "@/components/DraftEditor";
+import { ImageDropzone } from "@/components/ImageDropzone";
+import { ImageGrid } from "@/components/ImageGrid";
 import { LinkedInPreview } from "@/components/LinkedInPreview";
 import { PublishConfirmDialog } from "@/components/PublishConfirmDialog";
 import { SourcesPanel } from "@/components/SourcesPanel";
@@ -31,12 +33,17 @@ interface ReviewDrawerProps {
   pendingInterrupt: InterruptPayload | null;
   dryRun: boolean;
   isBusy: boolean;
+  isUploadingImage: boolean;
   onClose: () => void;
   onSaveEdit: (postId: number, text: string) => Promise<void>;
+  onUploadPostImages: (postId: number, files: File[]) => Promise<void>;
+  onReorderImages: (postId: number, imageIds: number[]) => Promise<void>;
+  onUpdateImageAltText: (imageId: number, altText: string) => Promise<void>;
+  onDeleteImage: (imageId: number) => Promise<void>;
   onResume: (decision: ResumeDecisionInput) => Promise<void>;
 }
 
-type DrawerTab = "review" | "sources" | "history";
+type DrawerTab = "review" | "images" | "sources" | "history";
 
 export function ReviewDrawer({
   open,
@@ -44,8 +51,13 @@ export function ReviewDrawer({
   pendingInterrupt,
   dryRun,
   isBusy,
+  isUploadingImage,
   onClose,
   onSaveEdit,
+  onUploadPostImages,
+  onReorderImages,
+  onUpdateImageAltText,
+  onDeleteImage,
   onResume,
 }: ReviewDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>("review");
@@ -90,6 +102,7 @@ export function ReviewDrawer({
 
   const sources = pendingInterrupt?.sources ?? post?.sources ?? [];
   const drafts = post?.drafts ?? [];
+  const images = post?.images ?? [];
   const versionNumber =
     pendingInterrupt?.draft_version ??
     drafts[drafts.length - 1]?.version ??
@@ -138,6 +151,7 @@ export function ReviewDrawer({
           {(
             [
               { id: "review", label: "Editor & Preview" },
+              { id: "images", label: `Images (${images.length})` },
               { id: "sources", label: `Sources (${sources.length})` },
               { id: "history", label: `History (${drafts.length})` },
             ] as const
@@ -174,7 +188,7 @@ export function ReviewDrawer({
                 <div className="text-xs font-medium text-[var(--text-muted)]">
                   LinkedIn feed preview
                 </div>
-                <LinkedInPreview text={editorText} />
+                <LinkedInPreview text={editorText} images={images} />
               </div>
 
               {post?.linkedin_url && (
@@ -189,6 +203,27 @@ export function ReviewDrawer({
                 </a>
               )}
             </>
+          )}
+
+          {tab === "images" && (
+            <div className="space-y-4">
+              {activePostId ? (
+                <ImageDropzone
+                  currentCount={images.length}
+                  isUploading={isUploadingImage}
+                  onFilesSelected={(files) => onUploadPostImages(activePostId, files)}
+                />
+              ) : null}
+              <ImageGrid
+                images={images}
+                disabled={isBusy || isUploadingImage}
+                onReorder={(imageIds) =>
+                  activePostId ? onReorderImages(activePostId, imageIds) : Promise.resolve()
+                }
+                onUpdateAltText={onUpdateImageAltText}
+                onDelete={onDeleteImage}
+              />
+            </div>
           )}
 
           {tab === "sources" && <SourcesPanel sources={sources} />}
@@ -296,6 +331,7 @@ export function ReviewDrawer({
         open={confirmOpen}
         dryRun={dryRun}
         finalText={editorText}
+        images={images}
         isSubmitting={isBusy}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={async () => {

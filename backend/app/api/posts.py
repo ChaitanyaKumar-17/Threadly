@@ -7,18 +7,24 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.images import serialize_image
 from app.api.threads import _get_thread_or_404
 from app.db import get_db
-from app.models import Draft, Post, utcnow_iso
+from app.models import Draft, Image, Post, utcnow_iso
 from app.schemas import DraftOut, PostOut, PostUpdate
 
 router = APIRouter(tags=["posts"])
 
 
 def serialize_post(db: Session, post: Post) -> PostOut:
-    """Convert a Post ORM object and its Draft rows into PostOut."""
+    """Convert a Post ORM object and its Draft & Image rows into PostOut."""
     draft_rows = db.scalars(
         select(Draft).where(Draft.post_id == post.id).order_by(Draft.version.asc())
+    ).all()
+    image_rows = db.scalars(
+        select(Image)
+        .where(Image.post_id == post.id)
+        .order_by(Image.position.asc(), Image.id.asc())
     ).all()
     sources: list[dict[str, Any]] = []
     if post.sources_json:
@@ -44,6 +50,7 @@ def serialize_post(db: Session, post: Post) -> PostOut:
         created_at=post.created_at,
         updated_at=post.updated_at,
         drafts=[DraftOut.model_validate(d) for d in draft_rows],
+        images=[serialize_image(img) for img in image_rows],
     )
 
 

@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   ConvertToSeriesInput,
   DraftItem,
+  ImageItem,
   OutlineItem,
   PostItem,
   ResumeDecisionInput,
@@ -15,6 +16,7 @@ import type {
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000/api";
+const API_ORIGIN = API_BASE.replace(/\/api$/, "");
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -222,6 +224,72 @@ export const postsApi = {
 
   listDrafts(postId: number): Promise<DraftItem[]> {
     return apiFetch<DraftItem[]>(`/posts/${postId}/drafts`);
+  },
+};
+
+async function uploadFormData<T>(path: string, formData: FormData): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    body: formData,
+  });
+  if (!res.ok) {
+    let detail = `Upload failed (${res.status})`;
+    try {
+      const data = (await res.json()) as { detail?: string };
+      if (data.detail) detail = data.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return (await res.json()) as T;
+}
+
+export const imagesApi = {
+  fileUrl(imageId: number): string {
+    return `${API_ORIGIN}/api/images/${imageId}/file`;
+  },
+
+  listForThread(threadId: number, unattachedOnly = false): Promise<ImageItem[]> {
+    const qs = unattachedOnly ? "?unattached_only=true" : "";
+    return apiFetch<ImageItem[]>(`/threads/${threadId}/images${qs}`);
+  },
+
+  uploadToThread(threadId: number, file: File, altText?: string): Promise<ImageItem> {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (altText?.trim()) fd.append("alt_text", altText.trim());
+    return uploadFormData<ImageItem>(`/threads/${threadId}/images`, fd);
+  },
+
+  uploadToPost(postId: number, file: File, altText?: string): Promise<ImageItem> {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (altText?.trim()) fd.append("alt_text", altText.trim());
+    return uploadFormData<ImageItem>(`/posts/${postId}/images`, fd);
+  },
+
+  update(
+    imageId: number,
+    payload: { alt_text?: string | null; position?: number }
+  ): Promise<ImageItem> {
+    return apiFetch<ImageItem>(`/images/${imageId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  reorderForPost(postId: number, imageIds: number[]): Promise<ImageItem[]> {
+    return apiFetch<ImageItem[]>(`/posts/${postId}/images/reorder`, {
+      method: "PUT",
+      body: JSON.stringify({ image_ids: imageIds }),
+    });
+  },
+
+  remove(imageId: number): Promise<void> {
+    return apiFetch<void>(`/images/${imageId}`, {
+      method: "DELETE",
+    });
   },
 };
 

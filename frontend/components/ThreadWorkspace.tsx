@@ -8,12 +8,14 @@ import {
   Loader2,
   Menu,
   Moon,
+  Paperclip,
   Pencil,
   Send,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -30,7 +32,7 @@ import { ThreadSettingsDialog } from "@/components/ThreadSettingsDialog";
 import { ThreadSidebar } from "@/components/ThreadSidebar";
 import { WorkflowStepper } from "@/components/WorkflowStepper";
 import { useTheme } from "@/components/providers";
-import { messagesApi, postsApi, settingsApi, threadsApi } from "@/lib/api";
+import { imagesApi, messagesApi, postsApi, settingsApi, threadsApi } from "@/lib/api";
 import type {
   ConvertToSeriesInput,
   OutlineItem,
@@ -60,7 +62,9 @@ export function ThreadWorkspace() {
   const [completedNodes, setCompletedNodes] = useState<string[]>([]);
   const [streamingReply, setStreamingReply] = useState("");
   const [optimisticUserMsg, setOptimisticUserMsg] = useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Review drawer, series & thread overrides state
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -98,6 +102,12 @@ export function ThreadWorkspace() {
   const { data: threadState } = useQuery({
     queryKey: ["thread-state", activeThread?.id],
     queryFn: () => messagesApi.getState(activeThread!.id),
+    enabled: Boolean(activeThread?.id),
+  });
+
+  const { data: stagedImages = [] } = useQuery({
+    queryKey: ["staged-images", activeThread?.id],
+    queryFn: () => imagesApi.listForThread(activeThread!.id, true),
     enabled: Boolean(activeThread?.id),
   });
 
@@ -238,8 +248,77 @@ export function ThreadWorkspace() {
       queryClient.invalidateQueries({ queryKey: ["messages", threadId] }),
       queryClient.invalidateQueries({ queryKey: ["posts", threadId] }),
       queryClient.invalidateQueries({ queryKey: ["thread-state", threadId] }),
+      queryClient.invalidateQueries({ queryKey: ["staged-images", threadId] }),
       queryClient.invalidateQueries({ queryKey: ["threads"] }),
     ]);
+  };
+
+  const handleComposerFiles = async (fileList: FileList | null) => {
+    if (!activeThread || !fileList || fileList.length === 0) return;
+    setIsUploadingImage(true);
+    try {
+      for (const file of Array.from(fileList)) {
+        await imagesApi.uploadToThread(activeThread.id, file);
+      }
+      await refreshThreadQueries(activeThread.id);
+      toast.success(
+        pendingInterrupt
+          ? "Image attached to current draft"
+          : "Image staged for your next post"
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Image upload failed");
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
+  const handleUploadPostImages = async (postId: number, files: File[]) => {
+    if (!activeThread) return;
+    setIsUploadingImage(true);
+    try {
+      for (const file of files) {
+        await imagesApi.uploadToPost(postId, file);
+      }
+      await refreshThreadQueries(activeThread.id);
+      toast.success(`Uploaded ${files.length} image${files.length === 1 ? "" : "s"}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Image upload failed");
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
+  const handleReorderImages = async (postId: number, imageIds: number[]) => {
+    if (!activeThread) return;
+    try {
+      await imagesApi.reorderForPost(postId, imageIds);
+      await refreshThreadQueries(activeThread.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to reorder images");
+    }
+  };
+
+  const handleUpdateImageAlt = async (imageId: number, altText: string) => {
+    if (!activeThread) return;
+    try {
+      await imagesApi.update(imageId, { alt_text: altText });
+      await refreshThreadQueries(activeThread.id);
+      toast.success("Alt text saved");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update alt text");
+    }
+  };
+
+  const handleDeleteImage = async (imageId: number) => {
+    if (!activeThread) return;
+    try {
+      await imagesApi.remove(imageId);
+      await refreshThreadQueries(activeThread.id);
+      toast.success("Image removed");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove image");
+    }
   };
 
   const handleSseEvent = (eventName: string, data: Record<string, unknown>) => {
@@ -588,7 +667,58 @@ export function ThreadWorkspace() {
                       }}
                     />
 
+                    {stagedImages.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                        <span className="text-[11px] font-medium text-[var(--gold)]">
+                          Staged for next post:
+                        </span>
+                        {stagedImages.map((img) => (
+                          <div key={img.id} className="relative">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={imagesApi.fileUrl(img.id)}
+                              alt={img.alt_text || img.filename}
+                              className="h-10 w-10 rounded-lg border border-[var(--border)] object-cover"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteImage(img.id)}
+                              aria-label="Remove staged image"
+                              className="absolute -right-1.5 -top-1.5 rounded-full bg-[var(--danger)] p-0.5 text-white"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <form onSubmit={handleSendMessage} className="flex items-end gap-2">
+                      <input
+                        ref={composerFileInputRef}
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/png,image/gif"
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleComposerFiles(e.target.files);
+                          e.target.value = "";
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={isStreaming || isUploadingImage}
+                        onClick={() => composerFileInputRef.current?.click()}
+                        title="Attach images (JPEG, PNG, GIF)"
+                        aria-label="Attach images"
+                        className="flex h-[52px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[var(--text-muted)] transition hover:border-[var(--gold-border)] hover:text-[var(--gold)] disabled:opacity-50"
+                      >
+                        {isUploadingImage ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Paperclip className="h-4 w-4" />
+                        )}
+                      </button>
                       <textarea
                         ref={composerRef}
                         rows={2}
@@ -655,8 +785,13 @@ export function ThreadWorkspace() {
         pendingInterrupt={pendingInterrupt}
         dryRun={settings?.dry_run ?? true}
         isBusy={isStreaming}
+        isUploadingImage={isUploadingImage}
         onClose={() => setReviewOpen(false)}
         onSaveEdit={handleSaveEdit}
+        onUploadPostImages={handleUploadPostImages}
+        onReorderImages={handleReorderImages}
+        onUpdateImageAltText={handleUpdateImageAlt}
+        onDeleteImage={handleDeleteImage}
         onResume={handleResumeDecision}
       />
 

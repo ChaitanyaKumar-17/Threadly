@@ -3,8 +3,13 @@
 import { useState } from "react";
 import { Globe, MessageSquare, Repeat2, Send, ThumbsUp } from "lucide-react";
 
+import { imagesApi } from "@/lib/api";
+import type { ImageItem } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
 interface LinkedInPreviewProps {
   text: string;
+  images?: ImageItem[];
   authorName?: string;
 }
 
@@ -12,6 +17,7 @@ const FOLD_CHAR_LIMIT = 210;
 
 export function LinkedInPreview({
   text,
+  images = [],
   authorName = "Your LinkedIn Profile",
 }: LinkedInPreviewProps) {
   const [expanded, setExpanded] = useState(false);
@@ -22,12 +28,16 @@ export function LinkedInPreview({
     ? lines.slice(0, 3).join("\n").slice(0, FOLD_CHAR_LIMIT).trimEnd()
     : text;
 
-  const initials = authorName
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? "")
-    .join("") || "YN";
+  const initials =
+    authorName
+      .split(" ")
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() ?? "")
+      .join("") || "YN";
+
+  const visibleImages = images.slice(0, 4);
+  const extraCount = Math.max(0, images.length - 4);
 
   return (
     <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-4">
@@ -70,6 +80,37 @@ export function LinkedInPreview({
         >
           Show fold preview
         </button>
+      )}
+
+      {visibleImages.length > 0 && (
+        <div
+          className={cn(
+            "mt-3 grid gap-1.5 overflow-hidden rounded-xl border border-[var(--border)]",
+            visibleImages.length === 1 ? "grid-cols-1" : "grid-cols-2"
+          )}
+        >
+          {visibleImages.map((img, idx) => {
+            const isOverflowTile = idx === 3 && extraCount > 0;
+            return (
+              <div key={img.id} className="relative bg-[var(--surface)]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={imagesApi.fileUrl(img.id)}
+                  alt={img.alt_text || img.filename}
+                  className={cn(
+                    "w-full object-cover",
+                    visibleImages.length === 1 ? "max-h-72" : "h-40"
+                  )}
+                />
+                {isOverflowTile && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-lg font-bold text-white">
+                    +{extraCount}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       )}
 
       <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-2.5 text-xs text-[var(--text-muted)]">

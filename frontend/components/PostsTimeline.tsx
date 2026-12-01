@@ -3,6 +3,7 @@
 import { ExternalLink, Eye, FileText } from "lucide-react";
 
 import { StatusBadge } from "@/components/StatusBadge";
+import { imagesApi } from "@/lib/api";
 import type { PostItem } from "@/lib/types";
 
 interface PostsTimelineProps {
@@ -68,10 +69,25 @@ export function PostsTimeline({ posts, onOpenReview }: PostsTimelineProps) {
                 </p>
               )}
 
+              {post.images.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {post.images.map((img) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      key={img.id}
+                      src={imagesApi.fileUrl(img.id)}
+                      alt={img.alt_text || img.filename}
+                      className="h-14 w-14 rounded-lg border border-[var(--border)] object-cover"
+                    />
+                  ))}
+                </div>
+              )}
+
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
                 <span>
                   {post.drafts.length} draft {post.drafts.length === 1 ? "version" : "versions"} ·{" "}
-                  {post.sources.length} {post.sources.length === 1 ? "source" : "sources"}
+                  {post.sources.length} {post.sources.length === 1 ? "source" : "sources"} ·{" "}
+                  {post.images.length} {post.images.length === 1 ? "image" : "images"}
                 </span>
                 {post.linkedin_url && (
                   <a

@@ -96,6 +96,20 @@ export interface PostSource {
   snippet: string;
 }
 
+export interface ImageItem {
+  id: number;
+  thread_id: number;
+  post_id: number | null;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  alt_text: string | null;
+  position: number;
+  linkedin_image_urn: string | null;
+  url: string;
+  created_at: string;
+}
+
 export interface PostItem {
   id: number;
   thread_id: number;
@@ -111,6 +125,7 @@ export interface PostItem {
   created_at: string;
   updated_at: string;
   drafts: DraftItem[];
+  images: ImageItem[];
 }
 
 export interface InterruptPayload {
