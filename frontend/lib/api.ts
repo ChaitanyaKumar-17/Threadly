@@ -2,7 +2,9 @@ import type {
   AppSettings,
   AppSettingsUpdate,
   ChatMessage,
+  ConvertToSeriesInput,
   DraftItem,
+  OutlineItem,
   PostItem,
   ResumeDecisionInput,
   Thread,
@@ -70,6 +72,20 @@ export const threadsApi = {
   fork(id: number): Promise<Thread> {
     return apiFetch<Thread>(`/threads/${id}/fork`, {
       method: "POST",
+    });
+  },
+
+  updateOutline(id: number, items: OutlineItem[]): Promise<Thread> {
+    return apiFetch<Thread>(`/threads/${id}/outline`, {
+      method: "PUT",
+      body: JSON.stringify({ items }),
+    });
+  },
+
+  convertToSeries(id: number, payload: ConvertToSeriesInput): Promise<Thread> {
+    return apiFetch<Thread>(`/threads/${id}/convert-to-series`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     });
   },
 

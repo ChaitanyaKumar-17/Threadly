@@ -180,3 +180,27 @@ class ThreadStateOut(BaseModel):
     interrupt_payload: dict[str, Any] | None = None
     current_post: PostOut | None = None
 
+
+class OutlineItem(BaseModel):
+    """Single day entry in a series outline."""
+
+    day: int = Field(ge=1)
+    topic: str = Field(min_length=1, max_length=255)
+    angle: str = ""
+
+
+class OutlineUpdate(BaseModel):
+    """User-edited series outline payload."""
+
+    items: list[OutlineItem]
+
+
+class ConvertToSeriesRequest(BaseModel):
+    """Payload to convert a Quick-post thread into a Series thread."""
+
+    series_niche: str = Field(min_length=1, max_length=255)
+    series_audience: str | None = None
+    series_total_days: int = Field(default=100, ge=1, le=365)
+    tone: str | None = None
+
+

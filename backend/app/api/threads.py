@@ -12,7 +12,13 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db
 from app.models import Draft, Image, Message, Post, Thread, utcnow_iso
-from app.schemas import ThreadCreate, ThreadOut, ThreadUpdate
+from app.schemas import (
+    ConvertToSeriesRequest,
+    OutlineUpdate,
+    ThreadCreate,
+    ThreadOut,
+    ThreadUpdate,
+)
 from app.services.memory import (
     CONVERSATION_WINDOW,
     POSTS_WINDOW,
@@ -317,6 +323,49 @@ def fork_thread(thread_id: int, db: Session = Depends(get_db)) -> ThreadOut:
     db.commit()
     db.refresh(forked)
     return _serialize_thread(db, forked)
+
+
+@router.put("/{thread_id}/outline", response_model=ThreadOut)
+def update_series_outline(
+    thread_id: int, payload: OutlineUpdate, db: Session = Depends(get_db)
+) -> ThreadOut:
+    """Save the user-edited series outline JSON on a series thread."""
+    thread = _get_thread_or_404(db, thread_id)
+    if thread.mode != "series":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Outline can only be saved on series threads.",
+        )
+
+    normalized = [
+        {"day": item.day, "topic": item.topic.strip(), "angle": item.angle.strip()}
+        for item in sorted(payload.items, key=lambda x: x.day)
+    ]
+    thread.series_outline_json = json.dumps(normalized)
+    thread.updated_at = utcnow_iso()
+    db.commit()
+    db.refresh(thread)
+    return _serialize_thread(db, thread)
+
+
+@router.post("/{thread_id}/convert-to-series", response_model=ThreadOut)
+def convert_to_series(
+    thread_id: int, payload: ConvertToSeriesRequest, db: Session = Depends(get_db)
+) -> ThreadOut:
+    """Convert a Quick-post thread into a Series thread while preserving its memory."""
+    thread = _get_thread_or_404(db, thread_id)
+    thread.mode = "series"
+    thread.series_niche = payload.series_niche.strip()
+    thread.series_audience = (
+        payload.series_audience.strip() if payload.series_audience else None
+    )
+    thread.series_total_days = payload.series_total_days
+    if payload.tone is not None:
+        thread.tone = payload.tone.strip() or None
+    thread.updated_at = utcnow_iso()
+    db.commit()
+    db.refresh(thread)
+    return _serialize_thread(db, thread)
 
 
 @router.delete("/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -141,3 +141,17 @@ export interface ResumeDecisionInput {
   confirm_publish?: boolean;
 }
 
+export interface OutlineItem {
+  day: number;
+  topic: string;
+  angle: string;
+}
+
+export interface ConvertToSeriesInput {
+  series_niche: string;
+  series_audience?: string;
+  series_total_days?: number;
+  tone?: string;
+}
+
+

@@ -106,4 +106,6 @@ async def route_intent(state: ThreadState, config: RunnableConfig) -> dict[str, 
     if intent["type"] in ("new_post", "re_research", "next_day"):
         updates["topic"] = topic
         updates["critique"] = {"passed": True, "issues": []}
+    if intent["type"] == "new_post":
+        updates["day_number"] = None
     return updates

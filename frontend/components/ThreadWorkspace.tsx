@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  CalendarDays,
   Eye,
   Loader2,
   Menu,
@@ -17,16 +18,26 @@ import {
 import { toast } from "sonner";
 
 import { ChatStream } from "@/components/ChatStream";
+import { ConvertToSeriesDialog } from "@/components/ConvertToSeriesDialog";
 import { NewThreadDialog } from "@/components/NewThreadDialog";
+import { OutlineEditor } from "@/components/OutlineEditor";
+import { PostsTimeline } from "@/components/PostsTimeline";
 import { QuickActionChips } from "@/components/QuickActionChips";
 import { ReviewDrawer } from "@/components/ReviewDrawer";
+import { SeriesBar, parseSeriesOutline } from "@/components/SeriesBar";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { ThreadSettingsDialog } from "@/components/ThreadSettingsDialog";
 import { ThreadSidebar } from "@/components/ThreadSidebar";
 import { WorkflowStepper } from "@/components/WorkflowStepper";
 import { useTheme } from "@/components/providers";
 import { messagesApi, postsApi, settingsApi, threadsApi } from "@/lib/api";
-import type { ResumeDecisionInput, Thread, ThreadCreateInput } from "@/lib/types";
+import type {
+  ConvertToSeriesInput,
+  OutlineItem,
+  ResumeDecisionInput,
+  Thread,
+  ThreadCreateInput,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export function ThreadWorkspace() {
@@ -51,10 +62,13 @@ export function ThreadWorkspace() {
   const [optimisticUserMsg, setOptimisticUserMsg] = useState<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Review drawer & thread overrides state
+  // Review drawer, series & thread overrides state
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewPostId, setReviewPostId] = useState<number | null>(null);
   const [threadSettingsOpen, setThreadSettingsOpen] = useState(false);
+  const [outlineEditorOpen, setOutlineEditorOpen] = useState(false);
+  const [convertSeriesOpen, setConvertSeriesOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"chat" | "posts">("chat");
 
   const { data: threads = [], isLoading: threadsLoading } = useQuery({
     queryKey: ["threads", showArchived, searchQuery],
@@ -187,6 +201,26 @@ export function ThreadWorkspace() {
   const handleForkThread = async (thread: Thread) => {
     await forkMutation.mutateAsync(thread.id);
   };
+
+  const outlineMutation = useMutation({
+    mutationFn: ({ id, items }: { id: number; items: OutlineItem[] }) =>
+      threadsApi.updateOutline(id, items),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      toast.success("Series outline saved");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const convertSeriesMutation = useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: ConvertToSeriesInput }) =>
+      threadsApi.convertToSeries(id, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      toast.success("Converted thread to Series");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
 
   const commitHeaderRename = async () => {
     setEditingHeaderTitle(false);
@@ -396,6 +430,44 @@ export function ThreadWorkspace() {
 
           <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
             {activeThread && (
+              <div className="flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("chat")}
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 text-xs font-medium transition",
+                    activeTab === "chat"
+                      ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  )}
+                >
+                  Chat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("posts")}
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 text-xs font-medium transition",
+                    activeTab === "posts"
+                      ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  )}
+                >
+                  Posts ({posts.length})
+                </button>
+              </div>
+            )}
+            {activeThread && activeThread.mode === "chat" && (
+              <button
+                type="button"
+                onClick={() => setConvertSeriesOpen(true)}
+                className="hidden items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 font-medium text-[var(--text-muted)] transition hover:border-[var(--gold-border)] hover:text-[var(--gold)] md:inline-flex"
+              >
+                <CalendarDays className="h-3.5 w-3.5" />
+                <span>Convert to series</span>
+              </button>
+            )}
+            {activeThread && (
               <button
                 type="button"
                 onClick={() => setThreadSettingsOpen(true)}
@@ -446,93 +518,113 @@ export function ThreadWorkspace() {
 
         {activeThread ? (
           <div className="flex min-h-0 flex-1 flex-col">
-            <ChatStream
+            <SeriesBar
               thread={activeThread}
-              messages={messages}
               posts={posts}
-              pendingPostId={pendingInterrupt?.post_id ?? null}
-              optimisticUserMsg={optimisticUserMsg}
-              streamingReply={streamingReply}
-              onOpenReview={(postId) => {
-                setReviewPostId(postId);
-                setReviewOpen(true);
-              }}
+              disabled={isStreaming || Boolean(pendingInterrupt)}
+              onNextDay={() => void sendMessageText("Next day")}
+              onOpenOutline={() => setOutlineEditorOpen(true)}
             />
 
-            <div className="border-t border-[var(--border)] bg-[var(--bg)] px-4 py-3 md:px-8">
-              <div className="mx-auto max-w-3xl space-y-2.5">
-                <WorkflowStepper
-                  activeNode={activeNode}
-                  completedNodes={completedNodes}
-                />
-
-                {pendingInterrupt && !isStreaming && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gold-border)] bg-[var(--gold-soft)] px-3 py-2 text-xs text-[var(--gold)]">
-                    <span>
-                      Your message will be sent as feedback on the current draft.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setReviewPostId(pendingInterrupt.post_id ?? null);
-                        setReviewOpen(true);
-                      }}
-                      className="font-semibold underline underline-offset-2"
-                    >
-                      Open review drawer
-                    </button>
-                  </div>
-                )}
-
-                <QuickActionChips
-                  mode={activeThread.mode}
-                  hasPendingDraft={Boolean(pendingInterrupt)}
-                  disabled={isStreaming}
-                  onSelect={(prompt, immediate) => {
-                    if (immediate) {
-                      void sendMessageText(prompt);
-                    } else {
-                      setComposerText(prompt);
-                      composerRef.current?.focus();
-                    }
+            {activeTab === "posts" ? (
+              <PostsTimeline
+                posts={posts}
+                onOpenReview={(postId) => {
+                  setReviewPostId(postId);
+                  setReviewOpen(true);
+                }}
+              />
+            ) : (
+              <>
+                <ChatStream
+                  thread={activeThread}
+                  messages={messages}
+                  posts={posts}
+                  pendingPostId={pendingInterrupt?.post_id ?? null}
+                  optimisticUserMsg={optimisticUserMsg}
+                  streamingReply={streamingReply}
+                  onOpenReview={(postId) => {
+                    setReviewPostId(postId);
+                    setReviewOpen(true);
                   }}
                 />
 
-                <form onSubmit={handleSendMessage} className="flex items-end gap-2">
-                  <textarea
-                    ref={composerRef}
-                    rows={2}
-                    value={composerText}
-                    onChange={(e) => setComposerText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                        e.preventDefault();
-                        void handleSendMessage();
-                      }
-                    }}
-                    placeholder={
-                      pendingInterrupt
-                        ? "Send feedback on the current draft (Ctrl+Enter to send)..."
-                        : "Ask Threadly to write a LinkedIn post or brainstorm ideas (Ctrl+Enter to send)..."
-                    }
-                    className="min-h-[52px] flex-1 resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isStreaming || !composerText.trim()}
-                    aria-label="Send message"
-                    className="flex h-[52px] items-center gap-1.5 rounded-xl border border-[var(--gold-border)] bg-[var(--accent)] px-4 text-sm font-medium text-[var(--accent-foreground)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                  >
-                    {isStreaming ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Send className="h-4 w-4" />
+                <div className="border-t border-[var(--border)] bg-[var(--bg)] px-4 py-3 md:px-8">
+                  <div className="mx-auto max-w-3xl space-y-2.5">
+                    <WorkflowStepper
+                      activeNode={activeNode}
+                      completedNodes={completedNodes}
+                    />
+
+                    {pendingInterrupt && !isStreaming && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gold-border)] bg-[var(--gold-soft)] px-3 py-2 text-xs text-[var(--gold)]">
+                        <span>
+                          Your message will be sent as feedback on the current draft.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReviewPostId(pendingInterrupt.post_id ?? null);
+                            setReviewOpen(true);
+                          }}
+                          className="font-semibold underline underline-offset-2"
+                        >
+                          Open review drawer
+                        </button>
+                      </div>
                     )}
-                    <span className="hidden sm:inline">Send</span>
-                  </button>
-                </form>
-              </div>
-            </div>
+
+                    <QuickActionChips
+                      mode={activeThread.mode}
+                      hasPendingDraft={Boolean(pendingInterrupt)}
+                      disabled={isStreaming}
+                      onSelect={(prompt, immediate) => {
+                        if (immediate) {
+                          void sendMessageText(prompt);
+                        } else {
+                          setComposerText(prompt);
+                          composerRef.current?.focus();
+                        }
+                      }}
+                    />
+
+                    <form onSubmit={handleSendMessage} className="flex items-end gap-2">
+                      <textarea
+                        ref={composerRef}
+                        rows={2}
+                        value={composerText}
+                        onChange={(e) => setComposerText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                            e.preventDefault();
+                            void handleSendMessage();
+                          }
+                        }}
+                        placeholder={
+                          pendingInterrupt
+                            ? "Send feedback on the current draft (Ctrl+Enter to send)..."
+                            : "Ask Threadly to write a LinkedIn post or brainstorm ideas (Ctrl+Enter to send)..."
+                        }
+                        className="min-h-[52px] flex-1 resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isStreaming || !composerText.trim()}
+                        aria-label="Send message"
+                        className="flex h-[52px] items-center gap-1.5 rounded-xl border border-[var(--gold-border)] bg-[var(--accent)] px-4 text-sm font-medium text-[var(--accent-foreground)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                      >
+                        {isStreaming ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Send className="h-4 w-4" />
+                        )}
+                        <span className="hidden sm:inline">Send</span>
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <div className="flex flex-1 items-center justify-center p-6">
@@ -591,6 +683,39 @@ export function ThreadWorkspace() {
             payload,
           });
           toast.success("Thread overrides saved");
+        }}
+      />
+
+      {activeThread && (
+        <OutlineEditor
+          open={outlineEditorOpen}
+          totalDays={activeThread.series_total_days ?? 100}
+          initialOutline={parseSeriesOutline(activeThread.series_outline_json)}
+          isSaving={outlineMutation.isPending}
+          isGenerating={isStreaming}
+          onClose={() => setOutlineEditorOpen(false)}
+          onSave={async (items) => {
+            await outlineMutation.mutateAsync({ id: activeThread.id, items });
+          }}
+          onGenerateWithAi={() => {
+            setActiveTab("chat");
+            void sendMessageText(
+              `Create a ${activeThread.series_total_days ?? 100}-day outline for ${
+                activeThread.series_niche || activeThread.title
+              }`
+            );
+          }}
+        />
+      )}
+
+      <ConvertToSeriesDialog
+        open={convertSeriesOpen}
+        thread={activeThread}
+        isSubmitting={convertSeriesMutation.isPending}
+        onClose={() => setConvertSeriesOpen(false)}
+        onConvert={async (payload) => {
+          if (!activeThread) return;
+          await convertSeriesMutation.mutateAsync({ id: activeThread.id, payload });
         }}
       />
 

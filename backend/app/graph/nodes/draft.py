@@ -124,7 +124,7 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
     with node_db_session(config) as db:
         now = utcnow_iso()
         post_id = state.get("current_post_id")
-        is_new_post_intent = intent.get("type") == "new_post" and not (
+        is_new_post_intent = intent.get("type") in ("new_post", "next_day") and not (
             human_decision.get("action") == "regenerate" or critique_issues
         )
 
@@ -135,6 +135,19 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
             )
 
         if post is None:
+            # Clear day_number from any previously rejected post on the same day to avoid uq_post_day collision
+            if day_number is not None:
+                rejected_same_day = db.scalar(
+                    select(Post).where(
+                        Post.thread_id == thread_id,
+                        Post.day_number == day_number,
+                        Post.status == "rejected",
+                    )
+                )
+                if rejected_same_day is not None:
+                    rejected_same_day.day_number = None
+                    db.flush()
+
             post = Post(
                 thread_id=thread_id,
                 day_number=day_number,
