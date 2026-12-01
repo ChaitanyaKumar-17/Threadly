@@ -1,0 +1,168 @@
+"""Phase 3 tests: HITL regenerate with feedback, human_edit, composer feedback, and save_only."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import respx
+
+from app.tests.test_phase2_graph import _make_test_client, _parse_sse
+
+
+def _install_hitl_mocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mock LLM calls so regenerate reflects feedback and critique passes."""
+
+    async def fake_invoke_llm(role: str, messages: list[Any], **_kwargs: Any) -> str:
+        prompt_text = str(messages[0].content)
+        lower = prompt_text.lower()
+
+        if "intent classifier" in lower:
+            return json.dumps(
+                {
+                    "type": "new_post",
+                    "topic": "Caching",
+                    "instructions": "",
+                    "needs_research": True,
+                    "target_post_id": None,
+                }
+            )
+        if "web search queries" in lower:
+            return json.dumps(["redis caching latency patterns"])
+        if "distill the search results" in lower:
+            return "- Cache-aside keeps database load low [1]."
+        if "review this linkedin post draft" in lower:
+            return json.dumps({"passed": True, "issues": []})
+        if "write a high-craft linkedin post" in lower:
+            if "human feedback to apply:" in lower:
+                feedback_section = prompt_text.split("Human feedback to apply:", 1)[1].strip()
+                return (
+                    f"Short cache-aside lesson ({feedback_section[:40]}).\n\n"
+                    "Keep TTLs bounded and measure hit ratios [1].\n\n"
+                    "What is your default cache TTL?\n\n"
+                    "#Caching #Backend #Engineering"
+                )
+            return (
+                "Most caching bugs come from stale invalidation, not cache misses.\n\n"
+                "Start with cache-aside and bounded TTLs before adding write-through complexity [1].\n\n"
+                "How do you handle cache invalidation?\n\n"
+                "#Caching #Backend #Architecture"
+            )
+        if "summarize this linkedin post" in lower:
+            return "Explains cache-aside tradeoffs and TTL discipline."
+        return "Caching Patterns"
+
+    monkeypatch.setattr("app.graph.nodes.route_intent.invoke_llm", fake_invoke_llm)
+    monkeypatch.setattr("app.graph.nodes.research.invoke_llm", fake_invoke_llm)
+    monkeypatch.setattr("app.graph.nodes.draft.invoke_llm", fake_invoke_llm)
+    monkeypatch.setattr("app.graph.nodes.critique.invoke_llm", fake_invoke_llm)
+    monkeypatch.setattr("app.graph.nodes.chat_reply.invoke_llm", fake_invoke_llm)
+    monkeypatch.setattr("app.graph.nodes.save_memory.invoke_llm", fake_invoke_llm)
+    monkeypatch.setattr("app.graph.nodes.summarize_if_needed.invoke_llm", fake_invoke_llm)
+
+
+def test_phase3_hitl_regenerate_human_edit_and_save_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify regenerate -> v2, composer feedback -> v3, human_edit -> v4, and save_only."""
+    _install_hitl_mocks(monkeypatch)
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test-key")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    app_db = tmp_path / "app.db"
+    checkpoint_db = tmp_path / "checkpoints.db"
+
+    with respx.mock(assert_all_called=False) as mock_http:
+        mock_http.post("https://api.tavily.com/search").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "title": "Caching Guide",
+                            "url": "https://example.com/cache",
+                            "content": "Cache-aside reduces read load on primary databases.",
+                        }
+                    ]
+                },
+            )
+        )
+
+        with _make_test_client(app_db, checkpoint_db) as client:
+            thread = client.post("/api/threads", json={"mode": "chat", "title": "Cache"}).json()
+            tid = thread["id"]
+
+            # 1. Produce draft v1
+            res1 = client.post(
+                f"/api/threads/{tid}/messages",
+                json={"content": "Write a post about caching"},
+            )
+            assert res1.status_code == 200
+            events1 = _parse_sse(res1.text)
+            assert any(name == "interrupt" for name, _ in events1)
+
+            state1 = client.get(f"/api/threads/{tid}/state").json()
+            post_id = state1["current_post"]["id"]
+            assert state1["interrupt_payload"]["draft_version"] == 1
+
+            # 2. Resume with regenerate feedback -> produces draft v2
+            res2 = client.post(
+                f"/api/threads/{tid}/resume",
+                json={"action": "regenerate", "feedback": "Make it shorter"},
+            )
+            assert res2.status_code == 200
+            events2 = _parse_sse(res2.text)
+            assert any(name == "interrupt" for name, _ in events2)
+
+            state2 = client.get(f"/api/threads/{tid}/state").json()
+            assert state2["interrupt_payload"]["draft_version"] == 2
+            assert "Make it shorter" in state2["interrupt_payload"]["draft"]
+
+            # 3. Sending a chat message during pending interrupt triggers regenerate -> draft v3
+            res3 = client.post(
+                f"/api/threads/{tid}/messages",
+                json={"content": "Add a TTL tip"},
+            )
+            assert res3.status_code == 200
+            state3 = client.get(f"/api/threads/{tid}/state").json()
+            assert state3["interrupt_payload"]["draft_version"] == 3
+            assert "Add a TTL tip" in state3["interrupt_payload"]["draft"]
+
+            # 4. Inline human edit saved via PATCH /api/posts/{id} -> draft v4 (origin='human_edit')
+            edited_body = (
+                "Edited hook: stop guessing cache TTLs.\n\n"
+                "Measure hit ratio first, then tune eviction.\n\n"
+                "#Caching #Engineering #Backend"
+            )
+            patch_res = client.patch(
+                f"/api/posts/{post_id}",
+                json={"final_text": edited_body},
+            )
+            assert patch_res.status_code == 200
+            drafts = patch_res.json()["drafts"]
+            assert len(drafts) == 4
+            assert drafts[-1]["origin"] == "human_edit"
+            assert drafts[-1]["version"] == 4
+
+            # State reflects latest human edit
+            state4 = client.get(f"/api/threads/{tid}/state").json()
+            assert state4["interrupt_payload"]["draft_version"] == 4
+            assert state4["interrupt_payload"]["draft"] == edited_body
+
+            # 5. Save as approved (don't post) -> avoids duplicate v5, marks approved
+            res5 = client.post(
+                f"/api/threads/{tid}/resume",
+                json={"action": "save_only", "text": edited_body},
+            )
+            assert res5.status_code == 200
+            final_state = client.get(f"/api/threads/{tid}/state").json()
+            assert final_state["has_pending_interrupt"] is False
+            assert final_state["current_post"]["status"] == "approved"
+            assert final_state["current_post"]["linkedin_urn"] is None
+            assert final_state["current_post"]["final_text"] == edited_body
+            assert len(final_state["current_post"]["drafts"]) == 4
+
+    get_settings.cache_clear()

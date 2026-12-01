@@ -2,6 +2,8 @@ import type {
   AppSettings,
   AppSettingsUpdate,
   ChatMessage,
+  DraftItem,
+  PostItem,
   ResumeDecisionInput,
   Thread,
   ThreadCreateInput,
@@ -174,6 +176,30 @@ export const messagesApi = {
       body: JSON.stringify(decision),
     });
     await consumeSseResponse(res, callbacks);
+  },
+};
+
+export const postsApi = {
+  listForThread(threadId: number): Promise<PostItem[]> {
+    return apiFetch<PostItem[]>(`/threads/${threadId}/posts`);
+  },
+
+  get(postId: number): Promise<PostItem> {
+    return apiFetch<PostItem>(`/posts/${postId}`);
+  },
+
+  update(
+    postId: number,
+    payload: { topic?: string; final_text?: string }
+  ): Promise<PostItem> {
+    return apiFetch<PostItem>(`/posts/${postId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listDrafts(postId: number): Promise<DraftItem[]> {
+    return apiFetch<DraftItem[]>(`/posts/${postId}/drafts`);
   },
 };
 

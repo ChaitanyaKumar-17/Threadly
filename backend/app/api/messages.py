@@ -323,10 +323,21 @@ async def get_thread_state(
             .limit(1)
         )
 
+    serialized_post = serialize_post(db, post) if post is not None else None
+    if pending is not None and serialized_post is not None and serialized_post.drafts:
+        latest_draft = serialized_post.drafts[-1]
+        if latest_draft.version > int(pending.get("draft_version") or 0):
+            pending = {
+                **pending,
+                "draft": latest_draft.text,
+                "draft_version": latest_draft.version,
+                "char_count": len(latest_draft.text),
+            }
+
     return ThreadStateOut(
         thread_id=thread.id,
         lg_thread_id=thread.lg_thread_id,
         has_pending_interrupt=pending is not None,
         interrupt_payload=pending,
-        current_post=serialize_post(db, post) if post is not None else None,
+        current_post=serialized_post,
     )

@@ -43,26 +43,29 @@ def human_review(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
         )
         if post is not None:
             now = utcnow_iso()
-            if isinstance(edited_text, str) and edited_text.strip() and edited_text.strip() != draft_text.strip():
-                latest_version = db.scalar(
-                    select(Draft.version)
+            if isinstance(edited_text, str) and edited_text.strip():
+                latest_draft = db.scalar(
+                    select(Draft)
                     .where(Draft.post_id == post.id)
                     .order_by(Draft.version.desc())
                     .limit(1)
                 )
-                draft_version = (latest_version or 0) + 1
-                db.add(
-                    Draft(
-                        post_id=post.id,
-                        version=draft_version,
-                        text=final_draft,
-                        origin="human_edit",
-                        feedback=decision_dict.get("feedback"),
-                        created_at=now,
+                if latest_draft is None or latest_draft.text.strip() != final_draft.strip():
+                    draft_version = (latest_draft.version if latest_draft else 0) + 1
+                    db.add(
+                        Draft(
+                            post_id=post.id,
+                            version=draft_version,
+                            text=final_draft,
+                            origin="human_edit",
+                            feedback=decision_dict.get("feedback"),
+                            created_at=now,
+                        )
                     )
-                )
-                post.final_text = final_draft
-                post.updated_at = now
+                    post.final_text = final_draft
+                    post.updated_at = now
+                else:
+                    draft_version = latest_draft.version
             if action == "reject":
                 post.status = "rejected"
                 post.updated_at = now
@@ -73,6 +76,8 @@ def human_review(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
         "draft": final_draft,
         "draft_version": draft_version,
     }
+    if action in ("regenerate", "re_research"):
+        updates["revision_count"] = 0
     if action == "reject":
         updates["assistant_reply"] = "Draft rejected. Let me know if you want to try a different angle."
     return updates

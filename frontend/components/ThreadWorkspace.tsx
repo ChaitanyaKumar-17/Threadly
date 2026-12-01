@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Check,
+  Eye,
   Loader2,
   Menu,
   Moon,
@@ -12,32 +12,20 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
-  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ChatStream } from "@/components/ChatStream";
 import { NewThreadDialog } from "@/components/NewThreadDialog";
+import { QuickActionChips } from "@/components/QuickActionChips";
+import { ReviewDrawer } from "@/components/ReviewDrawer";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { ThreadSidebar } from "@/components/ThreadSidebar";
+import { WorkflowStepper } from "@/components/WorkflowStepper";
 import { useTheme } from "@/components/providers";
-import { messagesApi, settingsApi, threadsApi } from "@/lib/api";
-import type { ChatMessage, ResumeDecisionInput, Thread, ThreadCreateInput } from "@/lib/types";
+import { messagesApi, postsApi, settingsApi, threadsApi } from "@/lib/api";
+import type { ResumeDecisionInput, Thread, ThreadCreateInput } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const NODE_LABELS: Record<string, string> = {
-  load_context: "Loading thread context",
-  route_intent: "Routing intent",
-  chat_reply: "Writing reply",
-  plan_series: "Planning series",
-  plan_topic: "Choosing next topic",
-  research: "Researching sources",
-  draft: "Drafting LinkedIn post",
-  critique: "Checking quality & rules",
-  human_review: "Awaiting human review",
-  publish: "Publishing post",
-  save_memory: "Saving thread memory",
-  summarize_if_needed: "Updating thread memory",
-};
 
 export function ThreadWorkspace() {
   const queryClient = useQueryClient();
@@ -52,13 +40,18 @@ export function ThreadWorkspace() {
   const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState("");
 
-  // Phase 2 chat & streaming state
+  // Chat & SSE streaming state
   const [composerText, setComposerText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [activeNode, setActiveNode] = useState<string | null>(null);
+  const [completedNodes, setCompletedNodes] = useState<string[]>([]);
   const [streamingReply, setStreamingReply] = useState("");
   const [optimisticUserMsg, setOptimisticUserMsg] = useState<string | null>(null);
-  const chatBottomRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Review drawer state
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewPostId, setReviewPostId] = useState<number | null>(null);
 
   const { data: threads = [], isLoading: threadsLoading } = useQuery({
     queryKey: ["threads", showArchived, searchQuery],
@@ -79,6 +72,12 @@ export function ThreadWorkspace() {
     enabled: Boolean(activeThread?.id),
   });
 
+  const { data: posts = [] } = useQuery({
+    queryKey: ["posts", activeThread?.id],
+    queryFn: () => postsApi.listForThread(activeThread!.id),
+    enabled: Boolean(activeThread?.id),
+  });
+
   const { data: threadState } = useQuery({
     queryKey: ["thread-state", activeThread?.id],
     queryFn: () => messagesApi.getState(activeThread!.id),
@@ -89,11 +88,15 @@ export function ThreadWorkspace() {
     if (activeThread) {
       setHeaderTitleDraft(activeThread.title);
     }
-  }, [activeThread?.id, activeThread?.title]);
+    setReviewOpen(false);
+    setReviewPostId(null);
+  }, [activeThread?.id]);
 
   useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, streamingReply, optimisticUserMsg, threadState?.has_pending_interrupt]);
+    if (activeThread) {
+      setHeaderTitleDraft(activeThread.title);
+    }
+  }, [activeThread?.title]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -178,39 +181,45 @@ export function ThreadWorkspace() {
     }
   };
 
-  const handleSseEvent = (eventName: string, data: Record<string, unknown>) => {
-    if (eventName === "node_started" && typeof data.node === "string") {
-      setActiveNode(data.node);
-    } else if (eventName === "token" && typeof data.text === "string") {
-      setStreamingReply((prev) => prev + data.text);
-    } else if (eventName === "interrupt") {
-      setActiveNode("human_review");
-      toast.info("Draft ready for your review");
-    } else if (eventName === "open_review") {
-      toast.info("Review the draft below and confirm before publishing.");
-    } else if (eventName === "error" && typeof data.detail === "string") {
-      toast.error(data.detail);
-    }
-  };
-
   const refreshThreadQueries = async (threadId: number) => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["messages", threadId] }),
+      queryClient.invalidateQueries({ queryKey: ["posts", threadId] }),
       queryClient.invalidateQueries({ queryKey: ["thread-state", threadId] }),
       queryClient.invalidateQueries({ queryKey: ["threads"] }),
     ]);
   };
 
-  const handleSendMessage = async (e?: React.FormEvent) => {
-    e?.preventDefault();
+  const handleSseEvent = (eventName: string, data: Record<string, unknown>) => {
+    if (eventName === "node_started" && typeof data.node === "string") {
+      setActiveNode(data.node);
+    } else if (eventName === "node_finished" && typeof data.node === "string") {
+      const node = data.node;
+      setCompletedNodes((prev) => (prev.includes(node) ? prev : [...prev, node]));
+    } else if (eventName === "token" && typeof data.text === "string") {
+      setStreamingReply((prev) => prev + data.text);
+    } else if (eventName === "interrupt") {
+      setActiveNode("human_review");
+      const postId = typeof data.post_id === "number" ? data.post_id : null;
+      setReviewPostId(postId);
+      setReviewOpen(true);
+    } else if (eventName === "open_review") {
+      setReviewOpen(true);
+    } else if (eventName === "error" && typeof data.detail === "string") {
+      toast.error(data.detail);
+    }
+  };
+
+  const sendMessageText = async (textToSend: string) => {
     if (!activeThread || isStreaming) return;
-    const text = composerText.trim();
+    const text = textToSend.trim();
     if (!text) return;
 
     setComposerText("");
     setOptimisticUserMsg(text);
     setStreamingReply("");
     setActiveNode("load_context");
+    setCompletedNodes([]);
     setIsStreaming(true);
 
     try {
@@ -222,9 +231,26 @@ export function ThreadWorkspace() {
     } finally {
       setIsStreaming(false);
       setActiveNode(null);
+      setCompletedNodes([]);
       setStreamingReply("");
       setOptimisticUserMsg(null);
       await refreshThreadQueries(activeThread.id);
+    }
+  };
+
+  const handleSendMessage = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    await sendMessageText(composerText);
+  };
+
+  const handleSaveEdit = async (postId: number, finalText: string) => {
+    if (!activeThread) return;
+    try {
+      await postsApi.update(postId, { final_text: finalText });
+      await refreshThreadQueries(activeThread.id);
+      toast.success("Edit saved to version history");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save edit");
     }
   };
 
@@ -232,17 +258,26 @@ export function ThreadWorkspace() {
     if (!activeThread || isStreaming) return;
     setStreamingReply("");
     setActiveNode("human_review");
+    setCompletedNodes([]);
     setIsStreaming(true);
 
+    let hitInterruptAgain = false;
     try {
       await messagesApi.streamResume(activeThread.id, decision, {
-        onEvent: handleSseEvent,
+        onEvent: (eventName, data) => {
+          if (eventName === "interrupt") hitInterruptAgain = true;
+          handleSseEvent(eventName, data);
+        },
       });
+      if (!hitInterruptAgain) {
+        setReviewOpen(false);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to resume review");
     } finally {
       setIsStreaming(false);
       setActiveNode(null);
+      setCompletedNodes([]);
       setStreamingReply("");
       await refreshThreadQueries(activeThread.id);
     }
@@ -251,6 +286,11 @@ export function ThreadWorkspace() {
   const pendingInterrupt = threadState?.has_pending_interrupt
     ? threadState.interrupt_payload
     : null;
+
+  const reviewedPost =
+    posts.find((p) => p.id === (reviewPostId ?? pendingInterrupt?.post_id ?? threadState?.current_post?.id)) ??
+    threadState?.current_post ??
+    null;
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[var(--bg)] text-[var(--text)]">
@@ -336,7 +376,20 @@ export function ThreadWorkspace() {
           </div>
 
           <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-            <span className="hidden items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 sm:inline-flex">
+            {pendingInterrupt && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewPostId(pendingInterrupt.post_id ?? null);
+                  setReviewOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gold-border)] bg-[var(--gold-soft)] px-3 py-1 font-medium text-[var(--gold)] transition hover:opacity-90"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span>Review pending draft</span>
+              </button>
+            )}
+            <span className="hidden items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 lg:inline-flex">
               <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
               Isolated thread memory
             </span>
@@ -363,164 +416,61 @@ export function ThreadWorkspace() {
 
         {activeThread ? (
           <div className="flex min-h-0 flex-1 flex-col">
-            <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
-              <div className="mx-auto max-w-3xl space-y-4">
-                {messages.length === 0 && !optimisticUserMsg && (
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-sm text-[var(--text-muted)]">
-                    <p className="font-medium text-[var(--text)]">
-                      {activeThread.mode === "series"
-                        ? `Series ready (${activeThread.series_niche || activeThread.title})`
-                        : "Quick-post thread ready"}
-                    </p>
-                    <p className="mt-1">
-                      Ask me to write a LinkedIn post (e.g. &ldquo;Write a post about RAG chunking&rdquo;)
-                      or ask a writing question (e.g. &ldquo;What hooks work well for technical posts?&rdquo;).
-                    </p>
-                  </div>
-                )}
-
-                {messages.map((msg: ChatMessage) => {
-                  let meta: Record<string, unknown> | null = null;
-                  if (msg.meta_json) {
-                    try {
-                      meta = JSON.parse(msg.meta_json) as Record<string, unknown>;
-                    } catch {
-                      meta = null;
-                    }
-                  }
-
-                  const isUser = msg.role === "user";
-                  return (
-                    <div
-                      key={msg.id}
-                      className={cn("flex", isUser ? "justify-end" : "justify-start")}
-                    >
-                      <div
-                        className={cn(
-                          "max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed",
-                          isUser
-                            ? "border border-[var(--gold-border)] bg-[var(--accent)] text-[var(--accent-foreground)]"
-                            : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
-                        )}
-                      >
-                        {meta?.type === "draft_card" ? (
-                          <div className="space-y-2">
-                            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--gold)]">
-                              <Sparkles className="h-3.5 w-3.5" />
-                              <span>Draft v{String(meta.version ?? 1)} ready for review</span>
-                            </div>
-                            <p className="whitespace-pre-wrap text-xs text-[var(--text-muted)]">
-                              {String(meta.preview ?? msg.content)}
-                            </p>
-                          </div>
-                        ) : (
-                          <p className="whitespace-pre-wrap">{msg.content}</p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {optimisticUserMsg && (
-                  <div className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl border border-[var(--gold-border)] bg-[var(--accent)] px-4 py-3 text-sm text-[var(--accent-foreground)]">
-                      <p className="whitespace-pre-wrap">{optimisticUserMsg}</p>
-                    </div>
-                  </div>
-                )}
-
-                {streamingReply && (
-                  <div className="flex justify-start">
-                    <div className="max-w-[85%] rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm leading-relaxed text-[var(--text)]">
-                      <p className="whitespace-pre-wrap">{streamingReply}</p>
-                    </div>
-                  </div>
-                )}
-
-                {pendingInterrupt && (
-                  <div className="rounded-2xl border border-[var(--gold-border)] bg-[var(--surface)] p-5 shadow-md">
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2 w-2 rounded-full bg-[var(--gold)]" />
-                        <span className="text-sm font-semibold text-[var(--gold)]">
-                          Pending Human Review · v{pendingInterrupt.draft_version ?? 1}
-                        </span>
-                      </div>
-                      <span className="text-xs text-[var(--text-muted)]">
-                        {pendingInterrupt.char_count ?? (pendingInterrupt.draft?.length || 0)} /{" "}
-                        {pendingInterrupt.char_limit ?? 3000} chars
-                      </span>
-                    </div>
-
-                    <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[var(--border)] bg-[var(--bg)] p-4 font-sans text-sm leading-relaxed">
-                      {pendingInterrupt.draft}
-                    </pre>
-
-                    {pendingInterrupt.sources && pendingInterrupt.sources.length > 0 && (
-                      <div className="mt-3 text-xs text-[var(--text-muted)]">
-                        Sources ({pendingInterrupt.sources.length}):{" "}
-                        {pendingInterrupt.sources.map((s) => `[${s.id}] ${s.title}`).join(" · ")}
-                      </div>
-                    )}
-
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={isStreaming}
-                        onClick={() => void handleResumeDecision({ action: "save_only" })}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--gold-border)] bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        Save as approved
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isStreaming}
-                        onClick={() =>
-                          void handleResumeDecision({
-                            action: "approve",
-                            confirm_publish: true,
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--gold-border)] bg-[var(--gold-soft)] px-3.5 py-2 text-xs font-medium text-[var(--gold)] transition hover:opacity-90 disabled:opacity-50"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Approve & Publish (Dry Run)
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isStreaming}
-                        onClick={() => void handleResumeDecision({ action: "reject" })}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] px-3.5 py-2 text-xs font-medium text-[var(--danger)] transition hover:bg-red-500/10 disabled:opacity-50"
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div ref={chatBottomRef} />
-              </div>
-            </div>
+            <ChatStream
+              thread={activeThread}
+              messages={messages}
+              posts={posts}
+              pendingPostId={pendingInterrupt?.post_id ?? null}
+              optimisticUserMsg={optimisticUserMsg}
+              streamingReply={streamingReply}
+              onOpenReview={(postId) => {
+                setReviewPostId(postId);
+                setReviewOpen(true);
+              }}
+            />
 
             <div className="border-t border-[var(--border)] bg-[var(--bg)] px-4 py-3 md:px-8">
-              <div className="mx-auto max-w-3xl space-y-2">
-                {activeNode && (
-                  <div className="inline-flex items-center gap-2 rounded-full border border-[var(--gold-border)] bg-[var(--surface)] px-3 py-1 text-xs text-[var(--gold)]">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>{NODE_LABELS[activeNode] || activeNode}</span>
+              <div className="mx-auto max-w-3xl space-y-2.5">
+                <WorkflowStepper
+                  activeNode={activeNode}
+                  completedNodes={completedNodes}
+                />
+
+                {pendingInterrupt && !isStreaming && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gold-border)] bg-[var(--gold-soft)] px-3 py-2 text-xs text-[var(--gold)]">
+                    <span>
+                      Your message will be sent as feedback on the current draft.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReviewPostId(pendingInterrupt.post_id ?? null);
+                        setReviewOpen(true);
+                      }}
+                      className="font-semibold underline underline-offset-2"
+                    >
+                      Open review drawer
+                    </button>
                   </div>
                 )}
 
-                {pendingInterrupt && !isStreaming && (
-                  <div className="rounded-lg border border-[var(--gold-border)] bg-[var(--gold-soft)] px-3 py-1.5 text-xs text-[var(--gold)]">
-                    Your message will be sent as feedback to revise the pending draft.
-                  </div>
-                )}
+                <QuickActionChips
+                  mode={activeThread.mode}
+                  hasPendingDraft={Boolean(pendingInterrupt)}
+                  disabled={isStreaming}
+                  onSelect={(prompt, immediate) => {
+                    if (immediate) {
+                      void sendMessageText(prompt);
+                    } else {
+                      setComposerText(prompt);
+                      composerRef.current?.focus();
+                    }
+                  }}
+                />
 
                 <form onSubmit={handleSendMessage} className="flex items-end gap-2">
                   <textarea
+                    ref={composerRef}
                     rows={2}
                     value={composerText}
                     onChange={(e) => setComposerText(e.target.value)}
@@ -532,7 +482,7 @@ export function ThreadWorkspace() {
                     }}
                     placeholder={
                       pendingInterrupt
-                        ? "Send feedback to regenerate the draft (Ctrl+Enter to send)..."
+                        ? "Send feedback on the current draft (Ctrl+Enter to send)..."
                         : "Ask Threadly to write a LinkedIn post or brainstorm ideas (Ctrl+Enter to send)..."
                     }
                     className="min-h-[52px] flex-1 resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
@@ -576,6 +526,17 @@ export function ThreadWorkspace() {
           </div>
         )}
       </main>
+
+      <ReviewDrawer
+        open={reviewOpen}
+        post={reviewedPost}
+        pendingInterrupt={pendingInterrupt}
+        dryRun={settings?.dry_run ?? true}
+        isBusy={isStreaming}
+        onClose={() => setReviewOpen(false)}
+        onSaveEdit={handleSaveEdit}
+        onResume={handleResumeDecision}
+      />
 
       <NewThreadDialog
         open={newDialogOpen}
