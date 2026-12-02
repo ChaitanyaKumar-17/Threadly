@@ -8,10 +8,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.images import serialize_image
+from app.api.settings import _load_db_settings
 from app.api.threads import _get_thread_or_404
+from app.config import get_settings
 from app.db import get_db
-from app.models import Draft, Image, Post, utcnow_iso
-from app.schemas import DraftOut, PostOut, PostUpdate
+from app.models import Draft, Image, Message, Post, utcnow_iso
+from app.schemas import DraftOut, PostOut, PostPublishOut, PostPublishRequest, PostUpdate
+from app.services.linkedin import LinkedInError, publish_post_to_linkedin
 
 router = APIRouter(tags=["posts"])
 
@@ -120,3 +123,113 @@ def list_post_drafts(post_id: int, db: Session = Depends(get_db)) -> list[DraftO
         select(Draft).where(Draft.post_id == post_id).order_by(Draft.version.asc())
     ).all()
     return [DraftOut.model_validate(d) for d in drafts]
+
+
+@router.post("/posts/{post_id}/publish", response_model=PostPublishOut)
+async def publish_saved_post(
+    post_id: int, payload: PostPublishRequest, db: Session = Depends(get_db)
+) -> PostPublishOut:
+    """Publish a previously approved post to LinkedIn with explicit confirmation."""
+    if payload.confirm_publish is not True:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit publish confirmation (confirm_publish=true) is required.",
+        )
+
+    post = db.get(Post, post_id)
+    if post is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+
+    if post.linkedin_urn and not post.linkedin_urn.startswith("urn:li:share:dryrun-"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Post {post.id} is already published ({post.linkedin_urn}).",
+        )
+
+    latest_draft = db.scalar(
+        select(Draft).where(Draft.post_id == post.id).order_by(Draft.version.desc()).limit(1)
+    )
+    post_text = (post.final_text or (latest_draft.text if latest_draft else "")).strip()
+    if not post_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Post has no text to publish.",
+        )
+    if len(post_text) > 3000:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Post exceeds LinkedIn's 3,000-character limit ({len(post_text)} chars).",
+        )
+
+    stored = _load_db_settings(db)
+    env = get_settings()
+    dry_run_raw = stored.get("dry_run")
+    dry_run = (dry_run_raw.lower() == "true") if dry_run_raw is not None else env.DRY_RUN
+
+    now = utcnow_iso()
+    if dry_run:
+        if post.linkedin_urn and post.linkedin_urn.startswith("urn:li:share:dryrun-"):
+            post.linkedin_urn = None
+            post.linkedin_url = None
+        if post.status == "published":
+            post.status = "approved"
+        post.final_text = post.final_text or post_text
+        post.updated_at = now
+        db.commit()
+        db.refresh(post)
+        return PostPublishOut(
+            post=serialize_post(db, post),
+            dry_run=True,
+            message="Dry-run simulated (not posted to LinkedIn). Disable Dry Run in Settings to post live.",
+        )
+
+    images = db.scalars(
+        select(Image)
+        .where(Image.post_id == post.id)
+        .order_by(Image.position.asc(), Image.id.asc())
+    ).all()
+    try:
+        urn, url = await publish_post_to_linkedin(db, text=post_text, images=list(images))
+    except LinkedInError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    post.status = "published"
+    post.final_text = post_text
+    post.linkedin_urn = urn
+    post.linkedin_url = url
+    post.published_at = now
+    post.updated_at = now
+
+    # Reflect published state on any existing draft_card message for this post
+    cards = db.scalars(
+        select(Message)
+        .where(Message.thread_id == post.thread_id, Message.post_id == post.id, Message.role == "assistant")
+        .order_by(Message.id.desc())
+    ).all()
+    for card in cards:
+        if not card.meta_json:
+            continue
+        try:
+            meta = json.loads(card.meta_json)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(meta, dict) and meta.get("type") == "draft_card":
+            ver = latest_draft.version if latest_draft else int(meta.get("version") or 1)
+            card.content = f"Published post (v{ver})."
+            card.meta_json = json.dumps(
+                {
+                    "type": "draft_card",
+                    "post_id": post.id,
+                    "version": ver,
+                    "preview": post_text[:280],
+                }
+            )
+            break
+
+    db.commit()
+    db.refresh(post)
+    return PostPublishOut(
+        post=serialize_post(db, post),
+        dry_run=False,
+        message=f"Post published to LinkedIn: {urn}",
+    )

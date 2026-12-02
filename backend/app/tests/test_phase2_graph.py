@@ -336,8 +336,8 @@ def test_phase2_chat_draft_interrupt_and_restart_resume(
 
             state_after = client2.get(f"/api/threads/{tid}/state").json()
             assert state_after["has_pending_interrupt"] is False
-            assert state_after["current_post"]["status"] == "published"
-            assert state_after["current_post"]["linkedin_urn"].startswith("urn:li:share:dryrun-")
+            assert state_after["current_post"]["status"] == "approved"
+            assert state_after["current_post"]["linkedin_urn"] is None
             assert state_after["current_post"]["summary"]
 
     get_settings.cache_clear()

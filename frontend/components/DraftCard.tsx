@@ -22,7 +22,10 @@ export function DraftCard({
   isActiveReview,
   onOpenReview,
 }: DraftCardProps) {
-  const displayStatus = post?.status ?? (isActiveReview ? "in_review" : "drafting");
+  const isDryRunPlaceholder = Boolean(post?.linkedin_urn?.startsWith("urn:li:share:dryrun-"));
+  const displayStatus = isDryRunPlaceholder
+    ? "approved"
+    : post?.status ?? (isActiveReview ? "in_review" : "drafting");
   const sourcesCount = post?.sources?.length ?? 0;
   const imagesCount = post?.images?.length ?? 0;
   const displayText = post?.drafts?.find((d) => d.version === version)?.text || preview;

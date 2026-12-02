@@ -6,6 +6,7 @@ import {
   Command,
   Globe,
   Moon,
+  PanelLeftClose,
   Plus,
   Search,
   Settings,
@@ -27,7 +28,9 @@ interface ThreadSidebarProps {
   settings?: AppSettings;
   linkedinStatus?: LinkedInStatus;
   mobileOpen: boolean;
+  desktopCollapsed?: boolean;
   onCloseMobile: () => void;
+  onToggleDesktopCollapse?: () => void;
   onSearchChange: (q: string) => void;
   onToggleArchived: () => void;
   onOpenNewThread: () => void;
@@ -88,7 +91,9 @@ export function ThreadSidebar({
   settings,
   linkedinStatus,
   mobileOpen,
+  desktopCollapsed = false,
   onCloseMobile,
+  onToggleDesktopCollapse,
   onSearchChange,
   onToggleArchived,
   onOpenNewThread,
@@ -119,14 +124,27 @@ export function ThreadSidebar({
           </div>
           <span className="text-base font-semibold tracking-tight">Threadly</span>
         </div>
-        <button
-          type="button"
-          onClick={onCloseMobile}
-          aria-label="Close sidebar"
-          className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] md:hidden"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1">
+          {onToggleDesktopCollapse && (
+            <button
+              type="button"
+              onClick={onToggleDesktopCollapse}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              className="hidden rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text)] md:inline-flex"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close sidebar"
+            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] md:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       <div className="space-y-2.5 px-3 pb-3">
@@ -298,7 +316,14 @@ export function ThreadSidebar({
 
   return (
     <>
-      <aside className="hidden h-full md:block">{sidebarBody}</aside>
+      <aside
+        className={cn(
+          "hidden h-full shrink-0 transition-[width] duration-200 md:block",
+          desktopCollapsed ? "md:w-0 md:overflow-hidden" : "md:w-72"
+        )}
+      >
+        {sidebarBody}
+      </aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex md:hidden">
           <div className="fixed inset-0 bg-black/60" onClick={onCloseMobile} />

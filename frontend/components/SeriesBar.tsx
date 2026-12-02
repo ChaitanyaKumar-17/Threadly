@@ -3,7 +3,6 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Flame, ListOrdered, Play } from "lucide-react";
 
-import { HeatmapCalendar } from "@/components/HeatmapCalendar";
 import { ProgressRing } from "@/components/ProgressRing";
 import type { OutlineItem, PostItem, Thread } from "@/lib/types";
 
@@ -113,26 +112,26 @@ export function SeriesBar({
             <Play className="h-3.5 w-3.5 text-[var(--gold)]" />
             Next day (Day {nextDayNum})
           </button>
-          <button
-            type="button"
-            onClick={() => setCollapsed((prev) => !prev)}
-            aria-label={collapsed ? "Expand series bar" : "Collapse series bar"}
-            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"
-          >
-            {collapsed ? (
-              <ChevronDown className="h-4 w-4" />
-            ) : (
-              <ChevronUp className="h-4 w-4" />
-            )}
-          </button>
+          {upcoming.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setCollapsed((prev) => !prev)}
+              aria-label={collapsed ? "Expand series bar" : "Collapse series bar"}
+              className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"
+            >
+              {collapsed ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronUp className="h-4 w-4" />
+              )}
+            </button>
+          )}
         </div>
       </div>
 
-      {!collapsed && (
+      {!collapsed && upcoming.length > 0 && (
         <div className="mt-3 space-y-2 border-t border-[var(--border)] pt-2.5">
-          <HeatmapCalendar totalDays={totalDays} posts={posts} outline={outline} />
-          {upcoming.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
               <span className="font-medium text-[var(--gold)]">Up next:</span>
               {upcoming.map((item) => (
                 <span
@@ -142,8 +141,7 @@ export function SeriesBar({
                   Day {item.day}: {item.topic}
                 </span>
               ))}
-            </div>
-          )}
+          </div>
         </div>
       )}
     </div>

@@ -34,7 +34,7 @@ async def publish(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
             if post_id
             else None
         )
-        if post is not None and post.linkedin_urn:
+        if post is not None and post.linkedin_urn and not post.linkedin_urn.startswith("urn:li:share:dryrun-"):
             raise ValueError(
                 f"Post {post.id} is already published ({post.linkedin_urn}); duplicate publish blocked."
             )

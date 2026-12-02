@@ -227,6 +227,19 @@ export const postsApi = {
   listDrafts(postId: number): Promise<DraftItem[]> {
     return apiFetch<DraftItem[]>(`/posts/${postId}/drafts`);
   },
+
+  publish(
+    postId: number,
+    confirmPublish = true
+  ): Promise<{ post: PostItem; dry_run: boolean; message: string }> {
+    return apiFetch<{ post: PostItem; dry_run: boolean; message: string }>(
+      `/posts/${postId}/publish`,
+      {
+        method: "POST",
+        body: JSON.stringify({ confirm_publish: confirmPublish }),
+      }
+    );
+  },
 };
 
 async function uploadFormData<T>(path: string, formData: FormData): Promise<T> {

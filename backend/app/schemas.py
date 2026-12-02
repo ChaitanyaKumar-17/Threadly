@@ -202,6 +202,20 @@ class PostUpdate(BaseModel):
     final_text: str | None = None
 
 
+class PostPublishRequest(BaseModel):
+    """Explicit confirmation payload to publish an approved post."""
+
+    confirm_publish: bool = False
+
+
+class PostPublishOut(BaseModel):
+    """Response from POST /api/posts/{id}/publish."""
+
+    post: PostOut
+    dry_run: bool
+    message: str
+
+
 class ThreadStateOut(BaseModel):
     """Current HITL interrupt and active post state for a thread."""
 

@@ -38,6 +38,7 @@ interface ReviewDrawerProps {
   isUploadingImage: boolean;
   onClose: () => void;
   onSaveEdit: (postId: number, text: string) => Promise<void>;
+  onPublishSavedPost?: (postId: number) => Promise<void>;
   onUploadPostImages: (postId: number, files: File[]) => Promise<void>;
   onReorderImages: (postId: number, imageIds: number[]) => Promise<void>;
   onUpdateImageAltText: (imageId: number, altText: string) => Promise<void>;
@@ -56,6 +57,7 @@ export function ReviewDrawer({
   isUploadingImage,
   onClose,
   onSaveEdit,
+  onPublishSavedPost,
   onUploadPostImages,
   onReorderImages,
   onUpdateImageAltText,
@@ -115,7 +117,10 @@ export function ReviewDrawer({
     matchingInterrupt?.draft_version ??
     drafts[drafts.length - 1]?.version ??
     1;
-  const status = post?.status ?? (isPending ? "in_review" : "drafting");
+  const isDryRunPlaceholder = Boolean(post?.linkedin_urn?.startsWith("urn:li:share:dryrun-"));
+  const status = isDryRunPlaceholder
+    ? "approved"
+    : post?.status ?? (isPending ? "in_review" : "drafting");
   const isDirty = editorText !== savedBaseline;
 
   const handleSave = async () => {
@@ -207,7 +212,7 @@ export function ReviewDrawer({
                 onSaveEdit={() => void handleSave()}
               />
 
-              {post?.linkedin_url && (
+              {post?.linkedin_url && !isDryRunPlaceholder && (
                 <a
                   href={post.linkedin_url}
                   target="_blank"
@@ -268,7 +273,7 @@ export function ReviewDrawer({
                 loadingLabel={loadingLabel}
               />
 
-              {post?.linkedin_url && (
+              {post?.linkedin_url && !isDryRunPlaceholder && (
                 <a
                   href={post.linkedin_url}
                   target="_blank"
@@ -421,6 +426,22 @@ export function ReviewDrawer({
             </div>
           </div>
         )}
+        {!isPending && status === "approved" && activePostId && onPublishSavedPost && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--bg)] p-4">
+            <span className="text-xs text-[var(--text-muted)]">
+              Approved draft ready to post to LinkedIn.
+            </span>
+            <button
+              type="button"
+              disabled={isBusy || isSavingInline || editorText.length > 3000}
+              onClick={() => setConfirmOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--gold-border)] bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] transition hover:bg-[var(--accent-hover)] disabled:opacity-40"
+            >
+              <Send className="h-3.5 w-3.5 text-[var(--gold)]" />
+              Publish to LinkedIn
+            </button>
+          </div>
+        )}
       </aside>
 
       <PublishConfirmDialog
@@ -428,15 +449,22 @@ export function ReviewDrawer({
         dryRun={dryRun}
         finalText={editorText}
         images={images}
-        isSubmitting={isBusy}
+        isSubmitting={isBusy || isSavingInline}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={async () => {
           setConfirmOpen(false);
-          await onResume({
-            action: "approve",
-            text: editorText,
-            confirm_publish: true,
-          });
+          if (isPending) {
+            await onResume({
+              action: "approve",
+              text: editorText,
+              confirm_publish: true,
+            });
+          } else if (activePostId && onPublishSavedPost) {
+            if (isDirty) {
+              await handleSave();
+            }
+            await onPublishSavedPost(activePostId);
+          }
         }}
       />
     </div>

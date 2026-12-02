@@ -38,7 +38,12 @@ async def save_memory(state: ThreadState, config: RunnableConfig) -> dict[str, A
 
     urn = publish_result.get("urn")
     url = publish_result.get("url")
-    status = "published" if urn else "approved"
+    is_dry_run = bool(publish_result.get("dry_run")) or (
+        isinstance(urn, str) and urn.startswith("urn:li:share:dryrun-")
+    )
+    status = "published" if urn and not is_dry_run else "approved"
+    persisted_urn = None if is_dry_run else urn
+    persisted_url = None if is_dry_run else url
 
     if post_id:
         with node_db_session(config) as db:
@@ -50,8 +55,8 @@ async def save_memory(state: ThreadState, config: RunnableConfig) -> dict[str, A
                 summary=summary,
                 sources=sources,
                 status=status,
-                linkedin_urn=urn,
-                linkedin_url=url,
+                linkedin_urn=persisted_urn,
+                linkedin_url=persisted_url,
             )
             from app.models import Thread
 
@@ -61,9 +66,10 @@ async def save_memory(state: ThreadState, config: RunnableConfig) -> dict[str, A
                     db, thread, fast_model_override=profile.get("llm_fast_model")
                 )
 
-    if urn:
-        dry_note = " (DRY RUN)" if publish_result.get("dry_run") else ""
-        reply = f"Post published{dry_note}: {urn}"
+    if urn and not is_dry_run:
+        reply = f"Post published: {urn}"
+    elif is_dry_run:
+        reply = "Dry-run simulated (not posted to LinkedIn). Post saved as approved."
     elif decision.get("action") == "save_only":
         reply = "Post saved as approved (not posted to LinkedIn)."
     else:

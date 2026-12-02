@@ -9,6 +9,7 @@ import {
   Loader2,
   Menu,
   Moon,
+  PanelLeftOpen,
   Paperclip,
   Pencil,
   Send,
@@ -60,6 +61,7 @@ export function ThreadWorkspace() {
   const [newDialogOpen, setNewDialogOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
   const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState("");
@@ -413,6 +415,24 @@ export function ThreadWorkspace() {
     }
   };
 
+  const handlePublishSavedPost = async (postId: number) => {
+    if (!activeThread || isStreaming) return;
+    setIsStreaming(true);
+    try {
+      const res = await postsApi.publish(postId, true);
+      await refreshThreadQueries(activeThread.id);
+      toast.success(res.message);
+      if (!res.dry_run) {
+        setReviewOpen(false);
+        setReviewPostId(null);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to publish post");
+    } finally {
+      setIsStreaming(false);
+    }
+  };
+
   const handleResumeDecision = async (decision: ResumeDecisionInput) => {
     if (!activeThread || isStreaming) return;
     setStreamingReply("");
@@ -468,7 +488,9 @@ export function ThreadWorkspace() {
         settings={settings}
         linkedinStatus={linkedinStatus}
         mobileOpen={mobileSidebarOpen}
+        desktopCollapsed={sidebarCollapsed}
         onCloseMobile={() => setMobileSidebarOpen(false)}
+        onToggleDesktopCollapse={() => setSidebarCollapsed((prev) => !prev)}
         onSearchChange={setSearchQuery}
         onToggleArchived={() => setShowArchived((prev) => !prev)}
         onOpenNewThread={() => setNewDialogOpen(true)}
@@ -493,6 +515,17 @@ export function ThreadWorkspace() {
             >
               <Menu className="h-5 w-5" />
             </button>
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(false)}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="hidden rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--text)] md:inline-flex"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
+            )}
 
             {activeThread ? (
               <div className="flex min-w-0 items-center gap-2.5">
@@ -650,10 +683,13 @@ export function ThreadWorkspace() {
             {activeTab === "posts" ? (
               <PostsTimeline
                 posts={posts}
+                dryRun={settings?.dry_run ?? true}
+                isPublishing={isStreaming}
                 onOpenReview={(postId) => {
                   setReviewPostId(postId);
                   setReviewOpen(true);
                 }}
+                onPublishPost={handlePublishSavedPost}
               />
             ) : (
               <>
@@ -833,6 +869,7 @@ export function ThreadWorkspace() {
           setReviewPostId(null);
         }}
         onSaveEdit={handleSaveEdit}
+        onPublishSavedPost={handlePublishSavedPost}
         onUploadPostImages={handleUploadPostImages}
         onReorderImages={handleReorderImages}
         onUpdateImageAltText={handleUpdateImageAlt}

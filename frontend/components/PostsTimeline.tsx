@@ -1,18 +1,41 @@
 "use client";
 
-import { ExternalLink, Eye, FileText } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ExternalLink, Eye, FileText, Send } from "lucide-react";
 
+import { PublishConfirmDialog } from "@/components/PublishConfirmDialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { imagesApi } from "@/lib/api";
 import type { PostItem } from "@/lib/types";
 
 interface PostsTimelineProps {
   posts: PostItem[];
+  dryRun: boolean;
+  isPublishing?: boolean;
   onOpenReview: (postId: number) => void;
+  onPublishPost: (postId: number) => Promise<void>;
 }
 
-export function PostsTimeline({ posts, onOpenReview }: PostsTimelineProps) {
-  if (posts.length === 0) {
+export function PostsTimeline({
+  posts,
+  dryRun,
+  isPublishing = false,
+  onOpenReview,
+  onPublishPost,
+}: PostsTimelineProps) {
+  const [publishTarget, setPublishTarget] = useState<PostItem | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const orderedPosts = useMemo(
+    () => [...posts].sort((a, b) => a.id - b.id),
+    [posts]
+  );
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "auto" });
+  }, [orderedPosts.length]);
+
+  if (orderedPosts.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="max-w-sm rounded-2xl border border-dashed border-[var(--border)] p-8 text-center text-xs text-[var(--text-muted)]">
@@ -26,11 +49,16 @@ export function PostsTimeline({ posts, onOpenReview }: PostsTimelineProps) {
   return (
     <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-3xl space-y-4">
-        {posts.map((post) => {
+        {orderedPosts.map((post) => {
           const text =
             post.final_text ||
             post.drafts[post.drafts.length - 1]?.text ||
             "";
+          const isDryRunPlaceholder = Boolean(
+            post.linkedin_urn?.startsWith("urn:li:share:dryrun-")
+          );
+          const effectiveStatus = isDryRunPlaceholder ? "approved" : post.status;
+          const canPublish = effectiveStatus === "approved" && text.trim().length > 0;
           return (
             <div
               key={post.id}
@@ -46,17 +74,30 @@ export function PostsTimeline({ posts, onOpenReview }: PostsTimelineProps) {
                   <h3 className="text-sm font-semibold">
                     {post.topic || "Untitled LinkedIn post"}
                   </h3>
-                  <StatusBadge status={post.status} />
+                  <StatusBadge status={effectiveStatus} />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onOpenReview(post.id)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs font-medium text-[var(--text)] transition hover:border-[var(--gold-border)] hover:text-[var(--gold)]"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  Inspect
-                </button>
+                <div className="flex items-center gap-2">
+                  {canPublish && (
+                    <button
+                      type="button"
+                      disabled={isPublishing || text.length > 3000}
+                      onClick={() => setPublishTarget(post)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--gold-border)] bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-foreground)] transition hover:bg-[var(--accent-hover)] disabled:opacity-40"
+                    >
+                      <Send className="h-3.5 w-3.5 text-[var(--gold)]" />
+                      Publish
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onOpenReview(post.id)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs font-medium text-[var(--text)] transition hover:border-[var(--gold-border)] hover:text-[var(--gold)]"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Inspect
+                  </button>
+                </div>
               </div>
 
               {post.summary && (
@@ -89,7 +130,7 @@ export function PostsTimeline({ posts, onOpenReview }: PostsTimelineProps) {
                   {post.sources.length} {post.sources.length === 1 ? "source" : "sources"} ·{" "}
                   {post.images.length} {post.images.length === 1 ? "image" : "images"}
                 </span>
-                {post.linkedin_url && (
+                {post.linkedin_url && !isDryRunPlaceholder && (
                   <a
                     href={post.linkedin_url}
                     target="_blank"
@@ -104,7 +145,27 @@ export function PostsTimeline({ posts, onOpenReview }: PostsTimelineProps) {
             </div>
           );
         })}
+        <div ref={bottomRef} />
       </div>
+
+      <PublishConfirmDialog
+        open={Boolean(publishTarget)}
+        dryRun={dryRun}
+        finalText={
+          publishTarget?.final_text ||
+          publishTarget?.drafts[publishTarget.drafts.length - 1]?.text ||
+          ""
+        }
+        images={publishTarget?.images ?? []}
+        isSubmitting={isPublishing}
+        onCancel={() => setPublishTarget(null)}
+        onConfirm={async () => {
+          if (!publishTarget) return;
+          const targetId = publishTarget.id;
+          setPublishTarget(null);
+          await onPublishPost(targetId);
+        }}
+      />
     </div>
   );
 }

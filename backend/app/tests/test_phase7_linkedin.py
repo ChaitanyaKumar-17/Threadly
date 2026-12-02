@@ -329,6 +329,33 @@ def test_phase7_oauth_publish_text_single_multi_errors_and_safety(
             assert t4_post["status"] == "approved"
             assert t4_post["linkedin_urn"] is None
 
+            # 5b. Previously approved post can be published later via POST /api/posts/{id}/publish
+            mock_http.post("https://api.linkedin.com/rest/images?action=initializeUpload").mock(
+                return_value=httpx.Response(
+                    200,
+                    json={
+                        "value": {
+                            "uploadUrl": "https://upload.linkedin.test/img4",
+                            "image": "urn:li:image:444",
+                        }
+                    },
+                )
+            )
+            mock_http.put("https://upload.linkedin.test/img4").mock(
+                return_value=httpx.Response(201)
+            )
+            post_approved_route = mock_http.post("https://api.linkedin.com/rest/posts").mock(
+                return_value=httpx.Response(201, headers={"x-restli-id": "urn:li:share:4004"}, json={})
+            )
+            pub_saved = client.post(
+                f"/api/posts/{t4_post_id}/publish",
+                json={"confirm_publish": True},
+            )
+            assert pub_saved.status_code == 200, pub_saved.text
+            assert post_approved_route.call_count == 1
+            assert pub_saved.json()["post"]["status"] == "published"
+            assert pub_saved.json()["post"]["linkedin_urn"] == "urn:li:share:4004"
+
             # 6. 401 disconnects LinkedIn account cleanly
             t5 = client.post("/api/threads", json={"mode": "chat", "title": "401 Test"}).json()
             client.post(f"/api/threads/{t5['id']}/messages", json={"content": "Write a post"})
