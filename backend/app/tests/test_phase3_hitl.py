@@ -266,3 +266,217 @@ def test_phase3_partial_update_preserves_rest_of_post(
             in st2["interrupt_payload"]["draft"]
         )
         assert "Sharper hook" in st2["interrupt_payload"]["draft"]
+
+
+def test_phase3_mid_resume_failure_recovers_pending_review_interrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If draft/research fails during resume, pending human_review recovers cleanly on /state and next resume."""
+    fail_next_draft = {"value": False}
+
+    async def fake_invoke_llm(_role: str, messages: list[Any], **_kwargs: Any) -> str:
+        prompt_text = str(messages[0].content)
+        lower = prompt_text.lower()
+
+        if "intent classifier" in lower:
+            return json.dumps(
+                {
+                    "type": "new_post",
+                    "topic": "Backpressure",
+                    "instructions": "",
+                    "needs_research": False,
+                    "target_post_id": None,
+                }
+            )
+        if "review this linkedin post draft" in lower:
+            return json.dumps({"passed": True, "issues": []})
+        if "write a high-craft linkedin post" in lower:
+            if fail_next_draft["value"]:
+                fail_next_draft["value"] = False
+                raise RuntimeError("APIStatusError: 413 Request too large")
+            if "make it concise" in lower:
+                return (
+                    "Bounded queues prevent cascading outages under burst traffic.\n\n"
+                    "Set queue limits and shed excess load early.\n\n"
+                    "How do you configure backpressure?\n\n"
+                    "#Backend #Resilience #Systems"
+                )
+            return (
+                "Unbounded thread pools fail silently when downstream latency spikes.\n\n"
+                "Apply bounded queues and fail fast before memory exhausts.\n\n"
+                "#Backend #Architecture #Engineering"
+            )
+        return "Backpressure"
+
+    for mod in (
+        "app.graph.nodes.route_intent.invoke_llm",
+        "app.graph.nodes.draft.invoke_llm",
+        "app.graph.nodes.critique.invoke_llm",
+        "app.graph.nodes.summarize_if_needed.invoke_llm",
+    ):
+        monkeypatch.setattr(mod, fake_invoke_llm)
+
+    with _make_test_client(tmp_path / "recover.db", tmp_path / "cp.db") as client:
+        tid = client.post("/api/threads", json={"mode": "chat", "title": "Recovery"}).json()["id"]
+        client.post(f"/api/threads/{tid}/messages", json={"content": "Write a post on backpressure"})
+
+        st1 = client.get(f"/api/threads/{tid}/state").json()
+        assert st1["has_pending_interrupt"] is True
+        post_id = st1["current_post"]["id"]
+        assert st1["interrupt_payload"]["draft_version"] == 1
+
+        # Simulate a provider 413 failure mid-regenerate
+        fail_next_draft["value"] = True
+        fail_res = client.post(
+            f"/api/threads/{tid}/resume",
+            json={"action": "regenerate", "feedback": "Try again"},
+        )
+        assert fail_res.status_code == 200
+        assert any(name == "error" for name, _ in _parse_sse(fail_res.text))
+
+        # Pending review interrupt automatically recovers instead of disappearing
+        st_after_err = client.get(f"/api/threads/{tid}/state").json()
+        assert st_after_err["has_pending_interrupt"] is True
+        assert st_after_err["interrupt_payload"]["post_id"] == post_id
+        assert st_after_err["interrupt_payload"]["draft_version"] == 1
+
+        # Subsequent regenerate works normally and delivers v2
+        ok_res = client.post(
+            f"/api/threads/{tid}/resume",
+            json={"action": "regenerate", "feedback": "Make it concise"},
+        )
+        assert ok_res.status_code == 200
+        assert any(name == "interrupt" for name, _ in _parse_sse(ok_res.text))
+        st2 = client.get(f"/api/threads/{tid}/state").json()
+        assert st2["has_pending_interrupt"] is True
+        assert st2["interrupt_payload"]["draft_version"] == 2
+        assert "Bounded queues prevent cascading outages" in st2["interrupt_payload"]["draft"]
+
+
+def test_phase3_review_buttons_preserve_instructions_across_prompts_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Update, Regenerate, and Re-research carry user box feedback through research, draft, critique, and retries."""
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test-key")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    seen_query_prompts: list[str] = []
+    seen_distill_prompts: list[str] = []
+    seen_draft_last_msgs: list[str] = []
+    seen_update_last_msgs: list[str] = []
+    seen_critique_prompts: list[str] = []
+    force_critique_fail = {"once": False}
+
+    async def fake_invoke_llm(_role: str, messages: list[Any], **_kwargs: Any) -> str:
+        prompt_text = str(messages[0].content)
+        last_text = str(messages[-1].content)
+        lower = prompt_text.lower()
+
+        if "intent classifier" in lower:
+            return json.dumps(
+                {
+                    "type": "new_post",
+                    "topic": "Kafka Ordering",
+                    "instructions": "",
+                    "needs_research": False,
+                    "target_post_id": None,
+                }
+            )
+        if "web search queries" in lower:
+            seen_query_prompts.append(prompt_text)
+            return json.dumps(["kafka partition ordering benchmarks 2025"])
+        if "distill the search results" in lower:
+            seen_distill_prompts.append(prompt_text)
+            return "- Partition keys preserve per-key event ordering [1]."
+        if "review this linkedin post draft" in lower:
+            seen_critique_prompts.append(prompt_text)
+            if force_critique_fail["once"]:
+                force_critique_fail["once"] = False
+                return json.dumps({"passed": False, "issues": ["Tighten closing sentence"]})
+            return json.dumps({"passed": True, "issues": []})
+        if "surgical, partial update" in lower:
+            seen_update_last_msgs.append(last_text)
+            return (
+                "Kafka guarantees order only inside a single partition.\n\n"
+                "Updated CTA: Use consistent entity keys and measure lag [1].\n\n"
+                "#Kafka #DistributedSystems #Backend"
+            )
+        if "write a high-craft linkedin post" in lower:
+            seen_draft_last_msgs.append(last_text)
+            return (
+                "Kafka guarantees order only inside a single partition.\n\n"
+                "Partition keys route related events sequentially so consumers never scramble state [1].\n\n"
+                "How do you choose partition keys?\n\n"
+                "#Kafka #DistributedSystems #Backend"
+            )
+        return "Kafka Ordering"
+
+    for mod in (
+        "app.graph.nodes.route_intent.invoke_llm",
+        "app.graph.nodes.research.invoke_llm",
+        "app.graph.nodes.draft.invoke_llm",
+        "app.graph.nodes.critique.invoke_llm",
+        "app.graph.nodes.summarize_if_needed.invoke_llm",
+    ):
+        monkeypatch.setattr(mod, fake_invoke_llm)
+
+    with respx.mock(assert_all_called=False) as mock_http:
+        mock_http.post("https://api.tavily.com/search").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "title": "Kafka Partitions",
+                            "url": "https://example.com/kafka",
+                            "content": "Single partition ordering requires deterministic keys.",
+                        }
+                    ]
+                },
+            )
+        )
+
+        with _make_test_client(tmp_path / "instructions.db", tmp_path / "cp.db") as client:
+            tid = client.post("/api/threads", json={"mode": "chat", "title": "Kafka"}).json()["id"]
+            client.post(f"/api/threads/{tid}/messages", json={"content": "Write a post on Kafka ordering"})
+
+            # 1. Re-research with specific box instruction -> forwarded to queries, distill, draft, critique
+            r_res = client.post(
+                f"/api/threads/{tid}/resume",
+                json={"action": "re_research", "feedback": "Focus on partition key skew benchmarks"},
+            )
+            assert r_res.status_code == 200
+            assert "Focus on partition key skew benchmarks" in seen_query_prompts[-1]
+            assert "Focus on partition key skew benchmarks" in seen_distill_prompts[-1]
+            assert "Focus on partition key skew benchmarks" in seen_draft_last_msgs[-1]
+            assert "Focus on partition key skew benchmarks" in seen_critique_prompts[-1]
+
+            # 2. Regenerate with critique retry -> feedback preserved across retry loop
+            force_critique_fail["once"] = True
+            seen_draft_last_msgs.clear()
+            g_res = client.post(
+                f"/api/threads/{tid}/resume",
+                json={"action": "regenerate", "feedback": "Tell a brief outage story without buzzwords"},
+            )
+            assert g_res.status_code == 200
+            assert len(seen_draft_last_msgs) == 2
+            assert all("Tell a brief outage story without buzzwords" in m for m in seen_draft_last_msgs)
+
+            # 3. Update with critique retry -> stays surgical update & keeps feedback on retry
+            force_critique_fail["once"] = True
+            seen_update_last_msgs.clear()
+            u_res = client.post(
+                f"/api/threads/{tid}/resume",
+                json={
+                    "action": "update",
+                    "feedback": "Rewrite only the closing CTA",
+                    "text": client.get(f"/api/threads/{tid}/state").json()["interrupt_payload"]["draft"],
+                },
+            )
+            assert u_res.status_code == 200
+            assert len(seen_update_last_msgs) == 2
+            assert all("Rewrite only the closing CTA" in m for m in seen_update_last_msgs)
+
+    get_settings.cache_clear()

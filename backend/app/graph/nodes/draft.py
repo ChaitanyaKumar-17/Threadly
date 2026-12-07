@@ -127,21 +127,38 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
             current_draft=previous_draft,
             selected_text=selected_text or "(none — apply update only to the relevant part)",
             feedback=human_feedback or "Refine the requested part.",
-            research_notes=state.get("research_notes") or "(none)",
+            research_notes=(state.get("research_notes") or "(none)")[:2500],
+        )
+        human_update_parts = [
+            f"Update instruction to apply strictly:\n{human_feedback or 'Refine the requested part.'}"
+        ]
+        if selected_text:
+            human_update_parts.append(f"Target excerpt:\n{selected_text}")
+        human_update_parts.append(
+            "Keep all unaffected parts identical word-for-word and return ONLY the complete plain-text post."
         )
         lc_messages: list[Any] = [
             SystemMessage(content=prompt),
-            HumanMessage(
-                content="Apply ONLY the requested partial update and return the complete plain-text post."
-            ),
+            HumanMessage(content="\n\n".join(human_update_parts)),
         ]
     else:
         if previous_draft and (
             intent.get("type") == "revise_post"
-            or human_action == "regenerate"
+            or human_action in ("regenerate", "re_research")
             or (not critique.get("passed", True) and critique_issues)
         ):
-            revision_parts.append(f"Previous draft:\n{previous_draft}")
+            if human_action == "re_research":
+                revision_parts.append(
+                    "Previous draft (write a fresh post incorporating the updated research notes and human feedback below):\n"
+                    f"{previous_draft[:1400]}"
+                )
+            elif human_action == "regenerate":
+                revision_parts.append(
+                    "Previous draft (rewrite cleanly rather than repeating its structure; follow all human feedback below):\n"
+                    f"{previous_draft[:1400]}"
+                )
+            else:
+                revision_parts.append(f"Previous draft:\n{previous_draft}")
         if human_feedback:
             revision_parts.append(f"Human feedback to apply:\n{human_feedback}")
         if critique_issues and not critique.get("passed", True):
@@ -165,6 +182,12 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
             else "Quick-post thread (no series)"
         )
 
+        effective_instructions = (
+            human_feedback
+            if human_feedback and human_action in ("regenerate", "re_research")
+            else (instructions or "Write a clear, insightful LinkedIn post.")
+        )
+
         prompt = render_prompt(
             "draft_post",
             mode=mode,
@@ -177,23 +200,44 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
             posts_summary=state.get("posts_summary") or "(none)",
             recent_posts=_format_posts_memory(state.get("recent_posts", [])),
             related_posts=_format_posts_memory(state.get("related_posts", [])),
-            research_notes=state.get("research_notes") or "(no external research used)",
+            research_notes=(state.get("research_notes") or "(no external research used)")[:3500],
             topic=topic,
-            instructions=instructions or "Write a clear, insightful LinkedIn post.",
+            instructions=effective_instructions,
             revision_context="\n\n".join(revision_parts),
             series_marker=series_marker,
         )
 
+        history_limit = 4 if human_action in ("regenerate", "re_research") else 10
+        history_clip = 400 if human_action in ("regenerate", "re_research") else 600
         with node_db_session(config) as db:
-            history = load_recent_thread_messages(db, thread_id, limit=20)
+            history = load_recent_thread_messages(db, thread_id, limit=history_limit)
 
         lc_messages = [SystemMessage(content=prompt)]
         for item in history:
+            clipped = str(item["content"] or "")[:history_clip]
             if item["role"] == "user":
-                lc_messages.append(HumanMessage(content=item["content"]))
+                lc_messages.append(HumanMessage(content=clipped))
             elif item["role"] == "assistant":
-                lc_messages.append(AIMessage(content=item["content"]))
-        lc_messages.append(HumanMessage(content=f"Write the LinkedIn post about: {topic}"))
+                lc_messages.append(AIMessage(content=clipped))
+
+        if human_feedback:
+            if human_action == "re_research":
+                final_user_prompt = (
+                    f"Topic: {topic}\n\n"
+                    f"Mandatory user instruction to follow strictly:\n{human_feedback}\n\n"
+                    "Incorporate the updated RESEARCH NOTES above, fulfill the instruction strictly, "
+                    "and return ONLY the complete plain-text LinkedIn post."
+                )
+            else:
+                final_user_prompt = (
+                    f"Topic: {topic}\n\n"
+                    f"Mandatory user instruction to follow strictly:\n{human_feedback}\n\n"
+                    "Follow this instruction strictly and return ONLY the complete plain-text LinkedIn post."
+                )
+        else:
+            final_user_prompt = f"Write the LinkedIn post about: {topic}"
+
+        lc_messages.append(HumanMessage(content=final_user_prompt))
 
     raw_draft = await invoke_llm(
         "writing",
@@ -294,5 +338,4 @@ async def draft(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
         "draft": draft_text,
         "draft_version": next_version,
         "revision_count": new_revision_count,
-        "human_decision": {},
     }

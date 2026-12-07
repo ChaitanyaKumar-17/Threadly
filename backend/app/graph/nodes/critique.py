@@ -83,6 +83,12 @@ async def critique(state: ThreadState, config: RunnableConfig) -> dict[str, Any]
 
     issues = run_rule_critique(draft_text, mode=mode, day_number=day_number)
 
+    human_decision = state.get("human_decision") or {}
+    human_action = str(human_decision.get("action") or "")
+    human_feedback = str(human_decision.get("feedback") or "").strip()
+    intent = state.get("intent") or {}
+    user_instructions = human_feedback or str(intent.get("instructions") or "").strip() or "(none)"
+
     recent_posts = "\n".join(
         f"- {p.get('topic') or ''}: {p.get('summary') or ''}"
         for p in state.get("recent_posts", [])
@@ -91,8 +97,10 @@ async def critique(state: ThreadState, config: RunnableConfig) -> dict[str, Any]
     prompt = render_prompt(
         "critique_post",
         draft=draft_text,
+        review_action=human_action or str(intent.get("type") or "new_post"),
+        user_instructions=user_instructions,
         recent_posts=recent_posts,
-        research_notes=state.get("research_notes") or "(none)",
+        research_notes=(state.get("research_notes") or "(none)")[:3000],
     )
     raw = await invoke_llm(
         "fast",

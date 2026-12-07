@@ -131,6 +131,57 @@ async def _get_pending_interrupt(graph: Any, lg_thread_id: str) -> dict[str, Any
     return None
 
 
+async def _get_or_recover_pending_interrupt(
+    graph: Any, db: Session, thread: Thread
+) -> dict[str, Any] | None:
+    """Return active interrupt or re-seat human_review if latest post is in_review after a mid-run failure."""
+    pending = await _get_pending_interrupt(graph, thread.lg_thread_id)
+    if pending is not None:
+        return pending
+
+    latest_post = db.scalar(
+        select(Post)
+        .where(Post.thread_id == thread.id)
+        .order_by(Post.id.desc())
+        .limit(1)
+    )
+    if latest_post is None or latest_post.status != "in_review":
+        return None
+
+    serialized = serialize_post(db, latest_post)
+    latest_draft = serialized.drafts[-1] if serialized.drafts else None
+    draft_text = latest_post.final_text or (latest_draft.text if latest_draft else "")
+    draft_version = latest_draft.version if latest_draft else 1
+
+    lg_config: dict[str, Any] = {
+        "configurable": {
+            "thread_id": thread.lg_thread_id,
+            "db_session": db,
+        }
+    }
+    await graph.aupdate_state(
+        lg_config,
+        {
+            "thread_id": thread.id,
+            "mode": "series" if thread.mode == "series" else "chat",
+            "current_post_id": latest_post.id,
+            "day_number": latest_post.day_number,
+            "topic": latest_post.topic or "",
+            "draft": draft_text,
+            "draft_version": draft_version,
+            "sources": serialized.sources,
+            "critique": {"passed": True, "issues": []},
+            "revision_count": 0,
+            "human_decision": {},
+        },
+        as_node="critique",
+    )
+    async for _ in graph.astream(None, config=lg_config, stream_mode="updates"):
+        pass
+
+    return await _get_pending_interrupt(graph, thread.lg_thread_id)
+
+
 async def _stream_graph_run(
     *,
     graph: Any,
@@ -260,6 +311,13 @@ async def _stream_graph_run(
 
         yield _sse_event("done", {"thread_id": thread_id, "persisted_reply": persisted_reply})
     except Exception as exc:
+        db.expire_all()
+        thread_row = db.get(Thread, thread_id)
+        if thread_row is not None:
+            try:
+                await _get_or_recover_pending_interrupt(graph, db, thread_row)
+            except Exception:
+                pass
         yield _sse_event("error", {"detail": str(exc)})
         yield _sse_event("done", {"thread_id": thread_id, "error": True})
 
@@ -314,7 +372,7 @@ async def send_message(
     )
     db.commit()
 
-    pending = await _get_pending_interrupt(graph, thread.lg_thread_id)
+    pending = await _get_or_recover_pending_interrupt(graph, db, thread)
     if pending is not None:
         lowered_msg = user_msg.content.lower()
         resume_action = (
@@ -365,7 +423,7 @@ async def resume_thread(
     thread = _get_thread_or_404(db, thread_id)
     graph = _get_graph(request)
 
-    pending = await _get_pending_interrupt(graph, thread.lg_thread_id)
+    pending = await _get_or_recover_pending_interrupt(graph, db, thread)
     if pending is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -399,7 +457,7 @@ async def get_thread_state(
     """Return pending interrupt payload (if any) and latest active post for a thread."""
     thread = _get_thread_or_404(db, thread_id)
     graph = _get_graph(request)
-    pending = await _get_pending_interrupt(graph, thread.lg_thread_id)
+    pending = await _get_or_recover_pending_interrupt(graph, db, thread)
 
     post: Post | None = None
     if pending and pending.get("post_id"):

@@ -38,6 +38,42 @@ def _parse_queries_json(raw: str, fallback_topic: str) -> list[str]:
     return [fallback_topic] if fallback_topic else ["LinkedIn engineering insights"]
 
 
+MAX_SOURCES_FOR_PROMPT = 10
+MAX_SNIPPET_CHARS = 450
+MAX_FORMATTED_SOURCES_CHARS = 4500
+
+
+def _format_sources_bounded(
+    sources: list[dict[str, object]],
+    *,
+    max_sources: int = MAX_SOURCES_FOR_PROMPT,
+    max_snippet_chars: int = MAX_SNIPPET_CHARS,
+    max_total_chars: int = MAX_FORMATTED_SOURCES_CHARS,
+) -> str:
+    """Format search sources within a strict character budget to prevent TPM overflows."""
+    blocks: list[str] = []
+    total_chars = 0
+    for src in sources[:max_sources]:
+        snippet = str(src.get("snippet") or "").strip()
+        if len(snippet) > max_snippet_chars:
+            snippet = snippet[:max_snippet_chars].rsplit(" ", 1)[0] + "..."
+        block = f"[{src['id']}] {src['title']}\nURL: {src['url']}\nSnippet: {snippet}"
+        if blocks and total_chars + len(block) > max_total_chars:
+            break
+        blocks.append(block)
+        total_chars += len(block) + 2
+    return "\n\n".join(blocks)
+
+
+def _fallback_distilled_notes(sources: list[dict[str, object]]) -> str:
+    """Deterministic bullet summary when LLM distillation hits provider limits."""
+    lines = []
+    for src in sources[:5]:
+        snippet = str(src.get("snippet") or "").strip()[:220].replace("\n", " ")
+        lines.append(f"- {src['title']}: {snippet} [{src['id']}]")
+    return "\n".join(lines)
+
+
 async def research(state: ThreadState, config: RunnableConfig) -> dict[str, Any]:
     """Run web research via Tavily and distill findings into [n]-cited bullets."""
     intent = state.get("intent", {})
@@ -50,23 +86,33 @@ async def research(state: ThreadState, config: RunnableConfig) -> dict[str, Any]
         }
 
     topic = state.get("topic") or intent.get("topic") or "LinkedIn post topic"
-    instructions = intent.get("instructions") or ""
-    human_feedback = (state.get("human_decision") or {}).get("feedback", "")
-    if human_feedback:
-        instructions = f"{instructions}\nExtra research focus: {human_feedback}".strip()
+    base_instructions = str(intent.get("instructions") or "").strip()
+    human_feedback = str((state.get("human_decision") or {}).get("feedback") or "").strip()
+    if human_action == "re_research" and human_feedback:
+        focus_instructions = human_feedback
+        query_instructions = (
+            f"PRIMARY USER RESEARCH INSTRUCTION (MUST FOLLOW): {human_feedback}"
+            + (f"\nBase post context: {base_instructions}" if base_instructions else "")
+        )
+    elif human_feedback:
+        focus_instructions = human_feedback
+        query_instructions = f"{base_instructions}\nExtra research focus: {human_feedback}".strip()
+    else:
+        focus_instructions = base_instructions
+        query_instructions = base_instructions
 
     profile = state.get("thread_profile", {})
     query_prompt = render_prompt(
         "research_queries",
         topic=topic,
-        instructions=instructions or "None",
+        instructions=query_instructions or "None",
     )
     raw_queries = await invoke_llm(
         "fast",
         [HumanMessage(content=query_prompt)],
         fast_model_override=profile.get("llm_fast_model"),
     )
-    queries = _parse_queries_json(raw_queries, topic)
+    queries = _parse_queries_json(raw_queries, human_feedback or topic)
 
     try:
         sources = await run_research_queries(queries)
@@ -84,23 +130,41 @@ async def research(state: ThreadState, config: RunnableConfig) -> dict[str, Any]
             "sources": [],
         }
 
-    formatted_sources = "\n\n".join(
-        f"[{src['id']}] {src['title']}\nURL: {src['url']}\nSnippet: {src['snippet']}"
-        for src in sources
-    )
+    bounded_sources = sources[:MAX_SOURCES_FOR_PROMPT]
+    formatted_sources = _format_sources_bounded(bounded_sources)
     distill_prompt = render_prompt(
         "research_distill",
         topic=topic,
+        focus_instructions=focus_instructions or "None",
         formatted_sources=formatted_sources,
     )
-    notes = await invoke_llm(
-        "fast",
-        [HumanMessage(content=distill_prompt)],
-        fast_model_override=profile.get("llm_fast_model"),
-    )
+    try:
+        notes = await invoke_llm(
+            "fast",
+            [HumanMessage(content=distill_prompt)],
+            fast_model_override=profile.get("llm_fast_model"),
+        )
+    except Exception:
+        # Retry with half as many snippets if TPM/size limit is hit; fall back cleanly if needed
+        compact_prompt = render_prompt(
+            "research_distill",
+            topic=topic,
+            focus_instructions=focus_instructions or "None",
+            formatted_sources=_format_sources_bounded(
+                bounded_sources, max_sources=5, max_snippet_chars=240, max_total_chars=2000
+            ),
+        )
+        try:
+            notes = await invoke_llm(
+                "fast",
+                [HumanMessage(content=compact_prompt)],
+                fast_model_override=profile.get("llm_fast_model"),
+            )
+        except Exception:
+            notes = _fallback_distilled_notes(bounded_sources)
 
     return {
         "search_queries": queries,
         "research_notes": notes.strip(),
-        "sources": sources,
+        "sources": bounded_sources,
     }

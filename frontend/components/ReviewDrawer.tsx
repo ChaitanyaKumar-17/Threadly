@@ -43,7 +43,7 @@ interface ReviewDrawerProps {
   onReorderImages: (postId: number, imageIds: number[]) => Promise<void>;
   onUpdateImageAltText: (imageId: number, altText: string) => Promise<void>;
   onDeleteImage: (imageId: number) => Promise<void>;
-  onResume: (decision: ResumeDecisionInput) => Promise<void>;
+  onResume: (decision: ResumeDecisionInput) => Promise<boolean | void>;
 }
 
 type DrawerTab = "editor" | "images" | "sources" | "preview" | "iterations";
@@ -73,10 +73,12 @@ export function ReviewDrawer({
   const [isSavingInline, setIsSavingInline] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const isPending = Boolean(
-    pendingInterrupt && (!post || !pendingInterrupt.post_id || pendingInterrupt.post_id === post.id)
-  );
-  const matchingInterrupt = isPending ? pendingInterrupt : null;
+  const matchingInterrupt =
+    pendingInterrupt &&
+    (!post || !pendingInterrupt.post_id || pendingInterrupt.post_id === post.id)
+      ? pendingInterrupt
+      : null;
+  const isPending = Boolean(matchingInterrupt || (!pendingInterrupt && post?.status === "in_review"));
 
   const latestDraftText =
     matchingInterrupt?.draft ??
@@ -311,7 +313,7 @@ export function ReviewDrawer({
                 disabled={isBusy}
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
-                placeholder="Instruction (Update edits part; Regenerate rewrites whole)..."
+                placeholder="Instruction for Update / Regenerate / Re-research..."
                 className="min-w-[180px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs outline-none focus:border-[var(--accent)] disabled:opacity-60"
               />
               <button
@@ -321,14 +323,14 @@ export function ReviewDrawer({
                 onClick={async () => {
                   const fb = feedback.trim();
                   const excerpt = selectedText;
-                  setFeedback("");
                   setLoadingLabel("Updating selected part...");
-                  await onResume({
+                  const ok = await onResume({
                     action: "update",
                     feedback: fb,
                     text: editorText,
                     selected_text: excerpt || undefined,
                   });
+                  if (ok !== false) setFeedback("");
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--gold-border)] bg-[var(--gold-soft)] px-3 py-2 text-xs font-medium text-[var(--gold)] transition hover:opacity-90 disabled:opacity-40"
               >
@@ -341,17 +343,17 @@ export function ReviewDrawer({
               </button>
               <button
                 type="button"
-                disabled={isBusy || !feedback.trim()}
-                title="Regenerate the entire post using your feedback"
+                disabled={isBusy}
+                title="Regenerate the entire post following your instruction"
                 onClick={async () => {
                   const fb = feedback.trim();
-                  setFeedback("");
                   setLoadingLabel("Regenerating draft...");
-                  await onResume({
+                  const ok = await onResume({
                     action: "regenerate",
-                    feedback: fb,
+                    feedback: fb || "Rewrite with a stronger hook and fresh phrasing.",
                     text: editorText,
                   });
+                  if (ok !== false) setFeedback("");
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--text)] transition hover:border-[var(--gold-border)] hover:text-[var(--gold)] disabled:opacity-40"
               >
@@ -365,15 +367,16 @@ export function ReviewDrawer({
               <button
                 type="button"
                 disabled={isBusy}
-                title="Run web research again and rewrite draft"
+                title="Run web research following your instruction and rewrite draft"
                 onClick={async () => {
                   const fb = feedback.trim();
-                  setFeedback("");
                   setLoadingLabel("Re-researching & updating draft...");
-                  await onResume({
+                  const ok = await onResume({
                     action: "re_research",
                     feedback: fb || undefined,
+                    text: editorText,
                   });
+                  if (ok !== false) setFeedback("");
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
               >

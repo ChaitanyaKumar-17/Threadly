@@ -45,10 +45,12 @@ import {
 } from "@/lib/api";
 import type {
   ConvertToSeriesInput,
+  InterruptPayload,
   OutlineItem,
   ResumeDecisionInput,
   Thread,
   ThreadCreateInput,
+  ThreadStateResponse,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -69,6 +71,8 @@ export function ThreadWorkspace() {
   // Chat & SSE streaming state
   const [composerText, setComposerText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
+  const [busyPostId, setBusyPostId] = useState<number | null>(null);
+  const [publishingPostId, setPublishingPostId] = useState<number | null>(null);
   const [activeNode, setActiveNode] = useState<string | null>(null);
   const [completedNodes, setCompletedNodes] = useState<string[]>([]);
   const [streamingReply, setStreamingReply] = useState("");
@@ -80,6 +84,8 @@ export function ThreadWorkspace() {
   // Review drawer, series & thread overrides state
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewPostId, setReviewPostId] = useState<number | null>(null);
+  const reviewOpenRef = useRef(false);
+  const reviewPostIdRef = useRef<number | null>(null);
   const [threadSettingsOpen, setThreadSettingsOpen] = useState(false);
   const [outlineEditorOpen, setOutlineEditorOpen] = useState(false);
   const [convertSeriesOpen, setConvertSeriesOpen] = useState(false);
@@ -148,6 +154,11 @@ export function ThreadWorkspace() {
     setReviewOpen(false);
     setReviewPostId(null);
   }, [activeThread?.id]);
+
+  useEffect(() => {
+    reviewOpenRef.current = reviewOpen;
+    reviewPostIdRef.current = reviewPostId;
+  }, [reviewOpen, reviewPostId]);
 
   useEffect(() => {
     if (activeThread) {
@@ -362,8 +373,29 @@ export function ThreadWorkspace() {
     } else if (eventName === "interrupt") {
       setActiveNode("human_review");
       const postId = typeof data.post_id === "number" ? data.post_id : null;
-      setReviewPostId(postId);
-      setReviewOpen(true);
+      if (activeThread && typeof data.draft === "string") {
+        queryClient.setQueryData<ThreadStateResponse>(
+          ["thread-state", activeThread.id],
+          (prev) => ({
+            thread_id: activeThread.id,
+            lg_thread_id: prev?.lg_thread_id ?? activeThread.lg_thread_id,
+            has_pending_interrupt: true,
+            interrupt_payload: data as unknown as InterruptPayload,
+            current_post: prev?.current_post ?? null,
+          })
+        );
+      }
+      const inspectingOtherPost =
+        reviewOpenRef.current &&
+        reviewPostIdRef.current !== null &&
+        postId !== null &&
+        reviewPostIdRef.current !== postId;
+      if (inspectingOtherPost) {
+        toast.success("New draft is ready for review");
+      } else {
+        setReviewPostId(postId);
+        setReviewOpen(true);
+      }
     } else if (eventName === "open_review") {
       setReviewOpen(true);
     } else if (eventName === "error" && typeof data.detail === "string") {
@@ -376,12 +408,19 @@ export function ThreadWorkspace() {
     const text = textToSend.trim();
     if (!text) return;
 
+    const currentPendingPostId = threadState?.has_pending_interrupt
+      ? (threadState.interrupt_payload?.post_id ?? -1)
+      : null;
+
     setComposerText("");
     setOptimisticUserMsg(text);
     setStreamingReply("");
     setActiveNode("load_context");
     setCompletedNodes([]);
     setIsStreaming(true);
+    if (currentPendingPostId !== null) {
+      setBusyPostId(currentPendingPostId);
+    }
 
     try {
       await messagesApi.streamMessage(activeThread.id, text, {
@@ -391,6 +430,7 @@ export function ThreadWorkspace() {
       toast.error(err instanceof Error ? err.message : "Failed to send message");
     } finally {
       setIsStreaming(false);
+      setBusyPostId(null);
       setActiveNode(null);
       setCompletedNodes([]);
       setStreamingReply("");
@@ -416,8 +456,9 @@ export function ThreadWorkspace() {
   };
 
   const handlePublishSavedPost = async (postId: number) => {
-    if (!activeThread || isStreaming) return;
-    setIsStreaming(true);
+    if (!activeThread || publishingPostId !== null) return;
+    setPublishingPostId(postId);
+    setBusyPostId(postId);
     try {
       const res = await postsApi.publish(postId, true);
       await refreshThreadQueries(activeThread.id);
@@ -429,32 +470,42 @@ export function ThreadWorkspace() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to publish post");
     } finally {
-      setIsStreaming(false);
+      setPublishingPostId(null);
+      setBusyPostId(null);
     }
   };
 
-  const handleResumeDecision = async (decision: ResumeDecisionInput) => {
-    if (!activeThread || isStreaming) return;
+  const handleResumeDecision = async (decision: ResumeDecisionInput): Promise<boolean> => {
+    if (!activeThread || isStreaming) return false;
+    const targetId =
+      reviewPostId ?? pendingInterrupt?.post_id ?? threadState?.current_post?.id ?? -1;
     setStreamingReply("");
     setActiveNode("human_review");
     setCompletedNodes([]);
     setIsStreaming(true);
+    setBusyPostId(targetId);
 
     let hitInterruptAgain = false;
+    let hadError = false;
     try {
       await messagesApi.streamResume(activeThread.id, decision, {
         onEvent: (eventName, data) => {
           if (eventName === "interrupt") hitInterruptAgain = true;
+          if (eventName === "error") hadError = true;
           handleSseEvent(eventName, data);
         },
       });
-      if (!hitInterruptAgain) {
+      if (!hitInterruptAgain && !hadError) {
         setReviewOpen(false);
       }
+      return !hadError;
     } catch (err) {
+      hadError = true;
       toast.error(err instanceof Error ? err.message : "Failed to resume review");
+      return false;
     } finally {
       setIsStreaming(false);
+      setBusyPostId(null);
       setActiveNode(null);
       setCompletedNodes([]);
       setStreamingReply("");
@@ -476,6 +527,11 @@ export function ThreadWorkspace() {
         (threadState?.current_post?.id === targetReviewPostId
           ? threadState.current_post
           : null);
+
+  const activeReviewedPostId = reviewedPost?.id ?? pendingInterrupt?.post_id ?? null;
+  const isReviewBusy =
+    busyPostId !== null &&
+    (activeReviewedPostId === null || busyPostId === -1 || activeReviewedPostId === busyPostId);
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[var(--bg)] text-[var(--text)]">
@@ -676,7 +732,10 @@ export function ThreadWorkspace() {
               thread={activeThread}
               posts={posts}
               disabled={isStreaming || Boolean(pendingInterrupt)}
-              onNextDay={() => void sendMessageText("Next day")}
+              onNextDay={() => {
+                setActiveTab("chat");
+                void sendMessageText("Next day");
+              }}
               onOpenOutline={() => setOutlineEditorOpen(true)}
             />
 
@@ -684,7 +743,7 @@ export function ThreadWorkspace() {
               <PostsTimeline
                 posts={posts}
                 dryRun={settings?.dry_run ?? true}
-                isPublishing={isStreaming}
+                isPublishing={publishingPostId !== null}
                 onOpenReview={(postId) => {
                   setReviewPostId(postId);
                   setReviewOpen(true);
@@ -862,7 +921,7 @@ export function ThreadWorkspace() {
         post={reviewedPost}
         pendingInterrupt={pendingInterrupt}
         dryRun={settings?.dry_run ?? true}
-        isBusy={isStreaming}
+        isBusy={isReviewBusy}
         isUploadingImage={isUploadingImage}
         onClose={() => {
           setReviewOpen(false);

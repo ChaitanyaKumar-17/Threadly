@@ -28,7 +28,8 @@ Topic: {topic}
 User instructions: {instructions}
 {revision_context}
 
-WRITING RULES (unless overridden by the user's current instructions):
+WRITING RULES (unless overridden by the user's current instructions or human feedback):
+- PRIORITY OVERRIDE: If "Human feedback to apply:" is provided above, treat it as the HIGHEST-PRIORITY directive for this draft. Follow every explicit change, angle, focus, tone, length, or content requirement in it, overriding prior draft phrasing, old instructions, and default rules below (except plain text, 3,000-char limit, and the exact series marker if in series mode).
 - First line: strong hook (<= 12 words), no clickbait, no "Unlock the power of...".
 - Short paragraphs (1-2 sentences) with generous line breaks for readability.
 - One clear idea, one concrete example or verifiable number from the research notes, one clear takeaway.
@@ -39,4 +40,3 @@ WRITING RULES (unless overridden by the user's current instructions):
 - Do NOT repeat angles, hooks, or examples used in recent posts in this thread.
 - Never invent statistics, quotes, or sources. Use only facts present in the research notes or supplied by the user.
 - If this is a series thread, include the series marker ({series_marker}) naturally on the first or last line. If this is a quick-post thread, include NO day/series marker.
-- User instructions in the current message always override these defaults.
